@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The river</title>
+<link rel="stylesheet" href="shared/base.css">
+<style>
+  body { background: #17303a; color: #fdf4e2; font: 500 19px/1.45 "Alegreya", serif; }
+  main { position: fixed; top: clamp(24px, 7vh, 68px); left: clamp(20px, 6vw, 92px); width: min(29rem, 82vw); }
+  h1 { font-size: clamp(2.1rem, 3.9vw, 3.3rem); font-weight: 700; line-height: 1.04; letter-spacing: -0.015em; transition: opacity 0.7s, color 2.5s; text-wrap: balance; }
+  #more { margin-top: 0.8rem; max-width: 25rem; text-wrap: balance; transition: opacity 0.7s, color 2.5s; }
+  .controls { transition: color 2.5s; }
+  .day h1, .day #more, .day .controls { color: #112b30; }
+  .byline { position: fixed; left: clamp(20px, 6vw, 92px); right: clamp(20px, 6vw, 92px); bottom: clamp(14px, 2.6vh, 26px); display: flex; flex-wrap: wrap; gap: 0.3rem 1.4rem; }
+  .byline span { font-weight: 700; }
+  .byline #count { font-weight: 500; margin-left: auto; }
+  #in { font-weight: 700; }
+  @media (max-width: 640px) { body { font-size: 17px; } main { top: 84px; } .byline #count { margin-left: 0; width: 100%; order: -1; } }
+</style>
+</head>
+<body>
+<canvas id="scene" aria-hidden="true"></canvas>
+<main aria-live="polite"><h1></h1><p id="more"></p></main>
+<div class="controls"><button type="button" id="in">Step in</button><button type="button" data-pause>Pause</button></div>
+<script src="shared/content.js"></script>
+<script src="shared/glyphs.js"></script>
+<script src="shared/scene.js"></script>
+<script src="shared/lit.js"></script>
+<script src="shared/site.js"></script>
+<script>
+const canvas = document.getElementById("scene"), title = document.querySelector("h1"), more = document.getElementById("more");
+const feet = byline(), count = el("span", { id: "count" });
+feet.append(count);
+document.querySelector("main").append(feet);
+
+/* ---------- words ---------- */
+const OPEN = ["You can't step into the same river twice.", "Heraclitus said something close to this 2,500 years ago."];
+const SAY = [
+  ["The first time, the water is cold.", "Neither of them has done this before."],
+  ["The second time, it's other water.", "What they stood in then reached the sea years ago."],
+  ["The third time, they stay longer.", "They look for the child in the water and find someone else."],
+  ["The last time, it's cold again.", "The river has changed, and so has the one standing in it."],
+];
+const BETWEEN = [
+  ["Years go by.", "The river doesn't wait for them."],
+  ["More years go by.", "The river hasn't stopped once."],
+  ["The leaves come down.", "The river takes those too."],
+  ["The river goes on.", "In spring, someone new comes down to the water."],
+];
+const hush = (s) => s.grid.setQuiet(boxesOf(canvas, "main > h1, main > p, .byline > *, .controls > *"), .1, 40);
+let steps = 0, saying = null;
+try { steps = +localStorage.getItem("river.steps") || 0; } catch {}
+const tally = () => (count.textContent = steps ? `Stepped in ${steps === 1 ? "once, into one river" : (steps === 2 ? "twice" : steps + " times") + `, into ${steps} different rivers`}.` : "Nobody has stepped in yet.");
+tally();
+function say(words) {
+  if (saying === words) return;
+  const first = !saying;
+  saying = words;
+  const put = () => { [title.textContent, more.textContent] = saying; title.style.opacity = more.style.opacity = 1; window.scene?.grid && hush(scene); };
+  if (first) return put();
+  title.style.opacity = more.style.opacity = 0;
+  setTimeout(put, 650);
+}
+
+/* ---------- four seasons, which are also four hours of one day ---------- */
+const look = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === "string" ? hex(v) : v]));
+const YEAR = [
+  look({ top: "#8fc0cc", mean: "#c9d9cf", low: "#f9d5c0", far: "#9db4b8", mid: "#7ba48f", bank: "#47775d", water: "#2a5b66", light: "#fff8ea", leaf: "#f3a5b4", leaf2: "#fde0e0", stone: "#b3a78f", grass: "#1f3a30", blade: "#6f9a5c", orb: "#fff0cf", sunX: .56, sunY: .43, leafy: .8, big: .4, snow: 0, star: 0, day: 1 }),
+  look({ top: "#5fb2d3", mean: "#a7d6d6", low: "#f4efc4", far: "#86aeb0", mid: "#5a9268", bank: "#2a6644", water: "#175a6c", light: "#fffde8", leaf: "#3f8a3f", leaf2: "#a4cf5a", stone: "#cdbb92", grass: "#17382a", blade: "#7fb04c", orb: "#fffbe0", sunX: .5, sunY: .1, leafy: 1, big: 1, snow: 0, star: 0, day: 1 }),
+  look({ top: "#372f59", mean: "#a4585c", low: "#ffb15a", far: "#74506a", mid: "#8a4b36", bank: "#5b2f25", water: "#432839", light: "#ffe9b8", leaf: "#d9641f", leaf2: "#ffc04a", stone: "#97755f", grass: "#241722", blade: "#b0713a", orb: "#ffd98a", sunX: .5, sunY: .47, leafy: .72, big: .7, snow: 0, star: .25, day: 0 }),
+  look({ top: "#0a1430", mean: "#23375c", low: "#7389ab", far: "#8397b3", mid: "#4a5f80", bank: "#22314d", water: "#0f1c38", light: "#e9f2ff", leaf: "#c7d6ea", leaf2: "#f4f8ff", stone: "#b9c6da", grass: "#101a30", blade: "#8da1c2", orb: "#f3f6ff", sunX: .52, sunY: .16, leafy: 0, big: .3, snow: 1, star: 1, day: 0 }),
+];
+let age = 0, turn = 0, L = YEAR[0]; // Who is coming, and how far the year has turned (0 to 4, then round again).
+function season() {
+  const i = Math.floor(turn) % 4, t = turn - Math.floor(turn), a = YEAR[i], b = YEAR[(i + 1) % 4], out = {};
+  for (const k in a) out[k] = Array.isArray(a[k]) ? mixRgb(a[k], b[k], t) : mix(a[k], b[k], t);
+  return out;
+}
+
+/* ---------- the place ---------- */
+let D = {}, named = new Uint8Array(0), inkAt = -9, lit, tops = [], land, mask, disp, foam, sky, skyFor = null, tree = [], buds = [], reeds = [];
+function layout(s) {
+  const { width: w, height: h, W, H, cols, rows, ch, sx, sy } = s.grid, small = w < 700, r = seeded(5);
+  const line = Math.round((h * (small ? .5 : .555)) / ch) * ch, ys = h * (small ? .665 : .765), shore = w * (small ? .33 : .265), old = D.shore;
+  D = { w, h, small, line, lr: Math.round(line / ch), ys, shore, H: Math.min(h * .285, w * .42), front: h * (small ? .885 : .925) };
+  tops = [0, 1, 2].map(() => new Float32Array(W));
+  for (let i = 0; i < W; i++) {
+    const x = (i + .5) * sx, a = 1 - Math.abs(noise2(x * .0036 + 5, 3) * 2 - 1), b = 1 - Math.abs(noise2(x * .018, 8) * 2 - 1);
+    let crown = 0; // Trees along the far bank, each a round head.
+    for (const [gap, k, seed] of [[34, 1, 3], [23, .72, 40]]) { const q = Math.floor(x / gap + seed * .37), c = (x / gap + seed * .37 - q - .5) * 2; crown = Math.max(crown, Math.sqrt(1 - c * c) * k * (.35 + .65 * hash2(q, seed))); }
+    tops[0][i] = line - h * (.012 + .062 * crown + .02 * noise2(x * .01, 4));
+    tops[1][i] = line - h * (.06 + .13 * noise2(x * .0036 + 22, 21) + .012 * b);
+    tops[2][i] = line - h * (.1 + .2 * a * a + .045 * b);
+  }
+  // Near land, worked out once: a spit of gravel to walk down, and the grass at your own feet.
+  land = new Uint8Array(W * H);
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+    const x = (i + .5) * sx, y = (j + .5) * sy, back = (y - ys) / (h * (small ? .085 : .16));
+    const tip = shore + w * .012 - (back > 0 ? w * (small ? .34 : .1) * back ** 1.5 : w * .5 * back * back) + (noise2(y * .05, 3) - .5) * w * .02;
+    if (y > D.front - h * .05 * (1 - smooth(0, .34, x / w)) - h * .035 * smooth(.72, 1, x / w) + 7 * noise2(x * .03, 1)) land[j * W + i] = 2;
+    else if (y > path(x) - 9 - 5 * noise2(x * .04, 9) && x < tip) land[j * W + i] = 1;
+  }
+  // The name, as light on the water.
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const k = c.getContext("2d", { willReadFrequently: true });
+  k.scale(1 / sx, 1 / sy); k.font = '800 100px "Alegreya"';
+  const size = (w * (small ? .88 : .535) / k.measureText(ME.name).width) * 100;
+  k.font = `800 ${size}px "Alegreya"`; k.textAlign = "center"; k.textBaseline = "alphabetic";
+  D.name = { x: w * (small ? .5 : .69), y: h * (small ? .835 : .872), size };
+  k.fillText(ME.name, D.name.x, D.name.y);
+  const a = k.getImageData(0, 0, W, H).data;
+  mask = new Uint8Array(W * H);
+  for (let i = 0; i < mask.length; i++) mask[i] = a[i * 4 + 3] > 120 ? 1 : 0;
+  disp = new Float32Array(cols * rows); foam = new Float32Array(cols * rows);
+  // One big tree on the far side. Its branches are grown once and then only sway.
+  tree = []; buds = [];
+  const tall = Math.min(h * .44, w * .62), root = [w * (small ? .76 : .845), line + 3];
+  const grow = (x, y, dir, len, rad, depth) => {
+    const nx = x + Math.cos(dir) * len, ny = y + Math.sin(dir) * len;
+    tree.push([x, y, nx, ny, rad, rad * .68]);
+    if (depth > 2) for (let i = 0; i < 9 + depth * 3; i++) { const t = r(), e = tall * (.03 + .035 * depth) * r(), q = r() * 6.283; buds.push({ x: mix(x, nx, t) + Math.cos(q) * e * 1.2, y: mix(y, ny, t) + Math.sin(q) * e, k: r(), q: r(), pale: r() }); }
+    if (depth > 5 || len < tall * .03) return;
+    const n = depth < 1 ? 3 : r() > .35 ? 2 : 3;
+    for (let i = 0; i < n; i++) grow(nx, ny, dir + (n === 1 ? 0 : (i / (n - 1) - .5)) * (1.15 + r() * .5) + (r() - .5) * .35 - Math.cos(dir) * .1, len * (.66 + r() * .18), rad * (.52 + r() * .14), depth + 1);
+  };
+  grow(root[0], root[1], -1.68, tall * .27, tall * .034, 0);
+  D.root = root; D.tall = tall;
+  reeds = Array.from({ length: Math.round(w / 15) }, () => { const u = r(), x = (u < .6 ? (r() ** 1.5) * .24 : 1 - (r() ** 1.5) * .2) * w; return { x, n: 3 + Math.floor(r() * 9 * (1 - .6 * Math.min(x, w - x) / (w * .24))), p: r() * 6, head: r() > .6 }; });
+  if (old) { me.x += shore - old; for (const f of me.feet) f.x += shore - old; }
+  hush(s);
+  lit ||= new Lit(s.grid);
+  skyFor = null;
+}
+/** Where feet go: down the gravel, then along the bed of the river, which gets deeper. */
+function path(x) { const e = (D.shore - x) / D.shore; return e > 0 ? D.ys - e ** 1.4 * D.h * .085 : D.ys + (x - D.shore) * .3; }
+
+/* ---------- the person ---------- */
+const AGES = [ // Height, speed, stoop, how deep they go, how long they stand.
+  { tall: .6, wide: 1.24, pace: .78, stoop: 0, deep: .15, stay: 6.5, head: 1.32, hair: hex("#3a2118"), stick: 0 },
+  { tall: .93, wide: 1, pace: .6, stoop: .02, deep: .17, stay: 6.5, head: 1.04, hair: hex("#2c1a16"), stick: 0 },
+  { tall: 1, wide: 1.14, pace: .5, stoop: .1, deep: .165, stay: 9.5, head: 1, hair: hex("#7d6f69"), stick: 0 },
+  { tall: .9, wide: 1.06, pace: .3, stoop: .34, deep: .13, stay: 8, head: 1.04, hair: hex("#f0f0ee"), stick: 1 },
+];
+const me = { x: 0, y: 0, face: 1, bow: 0, swing: 0, out: 0, feet: [{ x: 0, up: 0 }, { x: 0, up: 0 }] };
+let phase = "come", wait = 0, hurry = false, rings = [], bits = [], opened = false, lastDip = 0, dragged = null;
+const height = () => D.H * AGES[age].tall, goal = () => D.shore + (AGES[age].deep * height()) / .3;
+
+function ring(x, y, max, a = 1) { rings.push({ x, y, r: 3, max, a, k: a }); if (rings.length > 26) rings.shift(); }
+function enter(p) { phase = p; wait = 0; }
+function step(s, dt) {
+  const { time, pointer } = s, { w, h, ys, shore, line } = D, A = AGES[age], H = height(), fast = hurry ? 2.4 : 1;
+  wait += dt;
+  let vx = 0;
+  if (phase === "come") {
+    const left = goal() - me.x;
+    vx = A.pace * H * (me.x > shore ? .62 : 1) * smooth(-6, H * .3, left) * fast;
+    if (left < 3) { enter("stand"); hurry = false; steps++; try { localStorage.setItem("river.steps", steps); } catch {} tally(); say(SAY[age]); opened = true; }
+  } else if (phase === "stand") {
+    if (wait > A.stay || hurry) enter("leave");
+  } else if (phase === "leave") {
+    vx = -A.pace * H * (me.x > shore ? .7 : 1.05) * smooth(0, .8, wait) * fast;
+    if (me.x < shore - H * .4) say(BETWEEN[age]);
+    if (me.x < -H * .6) { enter("years"); }
+  } else if (phase === "years") {
+    if (wait > (hurry ? 1.2 : 4.5) && turn >= age + .97) { // The next time. They have grown, and so has the river.
+      age = (age + 1) % 4; if (!age) turn -= 4;
+      const n = height(); me.x = -n * .5; me.face = 1; for (const f of me.feet) f.x = me.x; enter("come");
+    }
+  }
+  // The year turns while nobody is standing in the water.
+  const target = phase === "years" || (phase === "leave" && me.x < shore) ? age + 1 : age;
+  if (turn < target) turn = Math.min(target, turn + dt * (hurry ? .5 : .14));
+
+  me.face += ((phase === "leave" && wait > .2 ? -1 : 1) - me.face) * .07;
+  const before = me.x;
+  me.x += vx * dt;
+  me.swing += (clamp(Math.abs(me.x - before) / dt / (H * .45)) - me.swing) * .07;
+  me.bow += ((phase === "stand" && wait > .8 ? 1 : me.x > shore - H * .3 ? .45 : 0) - me.bow) * .03;
+  me.out += (((age === 0 || age === 3) && me.x > shore - 10 ? 1 : 0) * me.swing - me.out) * .05; // Arms out for balance.
+  me.y = path(me.x) - H * (.47 - .05 * A.stoop) + Math.sin(me.x / (H * .14)) * H * .008;
+  const S = (age === 3 ? .34 : .56) * H, dir = me.face < 0 ? -1 : 1;
+  me.feet.forEach((f, i) => {
+    let fx, up = 0;
+    if (me.swing < .05) fx = me.x + (i ? .06 : -.06) * H;
+    else { const k = (dir * me.x) / S + i * .5, n = Math.floor(k), go = clamp((k - n - .58) / .42); fx = dir * ((n - i * .5) * S + .15 * H + smooth(0, 1, go) * S); up = Math.sin(go * Math.PI) * H * .06; }
+    const was = f.up;
+    f.x += (fx - f.x) * .28; f.up += (up - f.up) * .4;
+    if (f.x > shore + 6 && was > H * .012 && f.up <= H * .012) ring(f.x, ys + 2, H * 1.5);
+  });
+  if (me.x > shore + 8 && time - lastDip > 1.5) { lastDip = time; ring(me.x, ys + 2, H * (phase === "stand" ? 1.9 : 1.1), .7); }
+  // Your cursor trails in the water.
+  if (pointer.active && pointer.y > line + 8) { if (!dragged || Math.hypot(pointer.x - dragged[0], pointer.y - dragged[1]) > 34) { dragged = [pointer.x, pointer.y]; ring(pointer.x, pointer.y, 80 + 120 * depth(pointer.y), .8); } } else dragged = null;
+  for (const q of rings) { q.x += flow(q.y) * .55 * dt; q.r += (34 + 62 * depth(q.y)) * dt; q.a = q.k * Math.max(0, 1 - q.r / q.max); }
+  rings = rings.filter((q) => q.a > .02);
+
+  // Petals, then leaves, then snow. What lands on the water leaves with it.
+  const now = Math.round(turn) % 4, many = [.1, .012, .16, .75][now] * (D.small ? .5 : 1);
+  if (Math.random() < many && bits.length < 260) {
+    if (now === 3) bits.push({ kind: 3, x: Math.random() * w * 1.1, y: -6, vx: 0, vy: 26 + Math.random() * 30, land: line + Math.random() ** .7 * (h - line), wet: 0, q: Math.random() * 9 });
+    else { const b = buds[(Math.random() * buds.length) | 0]; bits.push({ kind: now, x: b.x, y: b.y, vx: 0, vy: 10, land: line + 8 + Math.random() ** 1.2 * (h * .34), wet: 0, q: Math.random() * 9 }); }
+  }
+  for (const b of bits) {
+    if (b.wet) { b.wet += dt; b.x += flow(b.y) * dt; b.y += Math.sin(time * .8 + b.q) * 3 * dt; continue; }
+    const wind = Math.sin(time * .5) * 14 - 16 + Math.sin(time * 1.9 + b.q) * (b.kind === 3 ? 12 : 34);
+    b.vx += (wind - b.vx) * .04; b.x += b.vx * dt;
+    b.y += (b.kind === 3 ? b.vy : 30 + 16 * Math.sin(time * 2.3 + b.q)) * dt;
+    if (b.y > b.land) { b.wet = .01; if (b.kind !== 3) ring(b.x, b.y, 26 + 40 * depth(b.y), .5); }
+  }
+  bits = bits.filter((b) => b.x < w + 20 && b.y < h && !(b.kind === 3 && b.wet > .25) && b.x > -40);
+}
+/** 0 at the far bank, 1 at your feet. Near water moves faster and has longer waves. */
+function depth(y) { return clamp((y - D.line) / (D.h - D.line)); }
+function flow(y) { return 24 + 96 * depth(y); }
+
+/* ---------- drawing ---------- */
+const COAT = [hex("#5a1512"), hex("#d3402b"), hex("#ffb48c")], SKIN = [hex("#5c2f20"), hex("#c98a62"), hex("#ffe0bd")], CLOTH = [hex("#14171f"), hex("#3c4254"), hex("#8b94a8")], WOOD = [hex("#1c1413"), hex("#54403a"), hex("#a58c79")];
+const up = (c, k) => [c[0] + k, c[1] + k, c[2] + k];
+
+function draw(s) {
+  const { grid: g, time } = s, { cols, rows, W, cw, ch, sx, sy, glyph, fg, bg, quiet, lut } = g, { w, h, line, lr, ys, shore } = D, IX = GlyphGrid.INDEX, n = cols * rows;
+  L = season();
+  const orb = { x: w * (D.small ? .88 : L.sunX), y: h * (D.small ? Math.max(.13, L.sunY) : L.sunY), r: h * mix(.052, .04, L.snow) };
+  if (sky?.length !== n * 3) { sky = new Float32Array(n * 3); skyFor = null; }
+  if (skyFor === null || Math.abs(skyFor - turn) > .004) {
+    skyFor = turn;
+    for (let y = 0, i = 0; y < rows; y++) {
+      const py = (y + .5) * ch, t = clamp(py / (line - h * .08)) ** 1.2, gy = (py - orb.y) / (h * .26);
+      for (let x = 0; x < cols; x++, i += 3) { const gx = ((x + .5) * cw - orb.x) / (w * .24), k = Math.exp(-(gx * gx + gy * gy)) * mix(.55, .22, L.snow); for (let c = 0; c < 3; c++) sky[i + c] = mix(t < .55 ? mix(L.top[c], L.mean[c], t / .55) : mix(L.mean[c], L.low[c], (t - .55) / .45), L.orb[c], k); }
+    }
+  }
+  const tint = [0, 0, 0], r2 = orb.r * orb.r, white = L.leaf2;
+  paintLand(g, sky, (x, y, px, py) => {
+    const i = (y * cols + x) * 3; tint[0] = sky[i]; tint[1] = sky[i + 1]; tint[2] = sky[i + 2];
+    if (py > line) return " ";
+    if ((px - orb.x) ** 2 + (py - orb.y) ** 2 < r2) { pen.set(mixRgb(L.orb, L.low, .35)); return "@O0"[(x * 7 + y * 3) % 3]; }
+    const star = hash2(x, y * 7);
+    if (star > 1 - .013 * L.star) { pen.set([238, 244, 255], 0, .35 + .65 * Math.abs(Math.sin(time * .6 + star * 900))); return star > .997 ? "*" : "."; }
+    const cloud = noise2((px + time * 8) * .0052, py * .031);
+    if (cloud > .6) { pen.set(tint, 14 + cloud * 30); return cloud > .76 ? "=" : cloud > .67 ? "~" : "-"; }
+    return " ";
+  }, [
+    { top: tops[0], tone: L.bank, mark(x, y, px, py, d) { if (py > line) return " "; const q = hash2(x, y); if (L.snow > .4 && d < ch * 1.3) { pen.set(mixRgb(L.bank, white, .75 * L.snow)); return q > .5 ? "^" : "~"; } pen.set(L.bank, d < ch * 1.6 ? 40 : 20); return q > .75 ? "%" : q > .5 ? "&" : q > .3 ? "n" : q > .15 ? "|" : " "; } },
+    { top: tops[1], tone: L.mid, mark(x, y) { const q = hash2(x, y); pen.set(L.mid, 20); return q > .66 ? "n" : q > .4 ? "\"" : q > .2 ? "," : " "; } },
+    { top: tops[2], tone: L.far, mark(x, y, px, py, d) { const q = hash2(x, y); pen.set(L.far, d < h * .045 ? 32 : 14); return q > .7 ? "^" : q > .45 ? "/" : q > .25 ? "\\" : " "; } },
+  ]);
+  for (let y = Math.max(0, ((orb.y - orb.r) / ch) | 0); y <= (orb.y + orb.r) / ch; y++) for (let x = ((orb.x - orb.r) / cw) | 0; x <= (orb.x + orb.r) / cw; x++) {
+    const px = (x + .5) * cw, py = (y + .5) * ch, k = clamp((orb.r - Math.hypot(px - orb.x, py - orb.y)) / 7 + .5), o = (y * cols + x) * 4;
+    if (k && py + ch * .5 < Math.min(tops[0][x * 2], tops[1][x * 2], tops[2][x * 2])) for (let c = 0; c < 3; c++) bg[o + c] = mix(bg[o + c], L.orb[c], k);
+  }
+  bigTree(g, time);
+  water(g, time);
+  reflection(g, time);
+  ground(g, time);
+  if (me.x < shore + 20) shade(g, me.x, path(me.x) + 4, height() * .3, height() * .05, .62);
+  person(false, time);
+  paintPerson(1);
+  lit.over(mixRgb(L.water, [10, 12, 16], .4), .66);
+  if (Math.abs(time - inkAt) > .4) { inkAt = time; inkFor(g, "h1", "day"); }
+  floating(g, time);
+  grass(g, time);
+
+  /* ----- the water: what is above it, upside down and always moving ----- */
+  function water(g, time) {
+    disp.fill(0); foam.fill(0);
+    if (named.length !== cols * rows) named = new Uint8Array(cols * rows); else named.fill(0);
+    for (const q of rings) {
+      const wide = q.r + 14, X0 = Math.max(0, ((q.x - wide) / cw) | 0), X1 = Math.min(cols - 1, ((q.x + wide) / cw) | 0), Y0 = Math.max(lr, ((q.y - wide * .3) / ch) | 0), Y1 = Math.min(rows - 1, ((q.y + wide * .3) / ch) | 0);
+      for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) {
+        const dx = (x + .5) * cw - q.x, dy = ((y + .5) * ch - q.y) / .3, d = Math.sqrt(dx * dx + dy * dy), e = (d - q.r) / 13, i = y * cols + x;
+        if (e > -2.6 && e < 1) { const k = Math.sin(e * 2.4) * q.a; disp[i] += k * (dx > 0 ? 1 : -1) * 20; if (e > -.9) foam[i] = Math.max(foam[i], q.a * (1 - Math.abs(e))); }
+      }
+    }
+    // Water splits round the legs and closes again further down.
+    const wake = me.x > shore + 6 ? smooth(shore, shore + 60, me.x) : 0;
+    const base = [0, 0, 0];
+    for (let y = lr; y < rows; y++) {
+      const py = (y + .5) * ch, d = depth(py), p = .26 + .74 * d, run = time * flow(py), from = (y - lr) * .9, dark = mix(.86, .74, d), deep = .26 + .22 * d;
+      for (let x = 0; x < cols; x++) {
+        const i = y * cols + x, o = i * 4, px = (x + .5) * cw;
+        if (land[(y * 3 + 1) * W + x * 2] && land[(y * 3) * W + x * 2 + 1] && land[(y * 3 + 2) * W + x * 2]) continue;
+        const slow = noise2((px - run) * .013 / p, y * .5 + time * .22) - .5, push = slow * (5 + 34 * d) + disp[i];
+        const X = clamp(((px + push) / cw) | 0, 0, cols - 1), Y = clamp(Math.round(lr - 1 - from + slow * 5 * d), 0, lr - 1), f = (Y * cols + X) * 4;
+        for (let c = 0; c < 3; c++) base[c] = mix(bg[f + c] * dark, L.water[c], deep);
+        const v = noise2((px - run) * .021 / p, y * 1.31 + 5) * .62 + noise2((px - run * 1.25) * .06 / p, y * 2.17 + 60) * .38;
+        let mark = " ", k = 0, fill = 0, key = 0;
+        if (v > .57) { mark = v > .7 ? "=" : v > .63 ? "~" : "-"; k = 16 + (v - .57) * 190; }
+        else if (v < .3) { mark = "_"; k = -16; }
+        // The name lies on the surface and moves with it.
+        if (py > D.name.y - D.name.size && py < D.name.y + D.name.size * .3) for (let q = 0, mul = 1; q < 6; q++, mul *= 5) {
+          const yy = y * 3 + (q >> 1), at = (yy + .5) * sy, xx = ((px + ((q & 1) - .5) * sx + slow * 13 + disp[i] * 1.5 + Math.sin(at * .1 - time * 1.7) * 2.4) / sx) | 0;
+          if (xx >= 0 && xx < W && mask[clamp(yy + (disp[i] * .16 | 0), 0, g.H - 1) * W + xx]) { fill++; key += 4 * mul; }
+        }
+        if (fill) {
+          if (fill > 1) named[i] = 1;
+          const a = (fill / 6) * (v < .3 ? .52 : 1) * (1 - .5 * foam[i]);
+          for (let c = 0; c < 3; c++) base[c] = mix(base[c], L.light[c], a * .56);
+          fg[o] = L.light[0]; fg[o + 1] = L.light[1]; fg[o + 2] = L.light[2]; fg[o + 3] = 255 * (.55 + .45 * a);
+          glyph[i] = fill < 6 ? lut[key * 3 + ((x * 7 + y) % 3)] : IX[v > .57 ? "=" : v > .4 ? "~" : "-"];
+        } else {
+          let light = 0;
+          if (wake && px > me.x) { const dx = px - me.x, dy = Math.abs(py - ys - 3), arm = dx * .1 + 3; light = Math.exp(-(((dy - arm) / (3 + dx * .03)) ** 2)) * Math.max(0, 1 - dx / (height() * 1.9)) * wake * (.5 + v); }
+          light = Math.max(light, foam[i] * .9);
+          // The sun or moon leaves a broken path.
+          const glint = Math.exp(-(((px - orb.x) / (22 + (py - line) * .34)) ** 2)) * (v > .5 ? (v - .42) * 3 : 0) * (1 - d) * mix(.9, .6, L.day);
+          if (light > .3) { mark = light > .62 ? "=" : light > .45 ? "~" : "-"; }
+          else if (glint > .22) mark = glint > .5 ? "=" : "~";
+          glyph[i] = IX[mark];
+          const t = clamp(Math.max(light, glint) * 1.1);
+          for (let c = 0; c < 3; c++) fg[o + c] = mix(base[c] + k, L.light[c], t);
+          fg[o + 3] = 255 * quiet[i];
+          for (let c = 0; c < 3; c++) base[c] = mix(base[c], L.light[c], t * .2);
+        }
+        bg[o] = base[0]; bg[o + 1] = base[1]; bg[o + 2] = base[2]; bg[o + 3] = 255;
+      }
+    }
+  }
+
+  /* ----- gravel and near grass ----- */
+  function ground(g, time) {
+    const wet = mixRgb(L.stone, L.water, .55);
+    for (let y = lr; y < rows; y++) for (let x = 0; x < cols; x++) {
+      let a = 0, b = 0, key = 0;
+      for (let q = 0, mul = 1; q < 6; q++, mul *= 5) { const t = land[(y * 3 + (q >> 1)) * W + x * 2 + (q & 1)]; if (t === 1) a++; else if (t === 2) b++; if (t) key += 4 * mul; }
+      if (!(a + b)) continue;
+      const i = y * cols + x, o = i * 4, px = (x + .5) * cw, py = (y + .5) * ch, q = hash2(x, y), k = (a + b) / 6;
+      const right = Math.min(cols - 1, x + 5), shoreNear = b ? 0 : land[(y * 3 + 1) * W + right * 2] ? 0 : 1, light = .78 + .22 * noise2(px * .02, py * .05);
+      const tone = b ? L.grass : (shoreNear ? wet : L.stone).map((c) => c * light);
+      for (let c = 0; c < 3; c++) bg[o + c] = mix(bg[o + c], tone[c], k);
+      if (k < 1) { glyph[i] = lut[key * 3 + ((x * 7 + y) % 3)]; const e = b ? L.blade : mixRgb(L.light, L.stone, .5); fg[o] = e[0]; fg[o + 1] = e[1]; fg[o + 2] = e[2]; fg[o + 3] = 255 * quiet[i]; continue; }
+      if (b) { glyph[i] = IX[q > .86 ? "\"" : q > .74 ? "," : q > .64 ? "." : q > .6 ? "/" : " "]; const e = mixRgb(L.grass, L.blade, .5); fg[o] = e[0]; fg[o + 1] = e[1]; fg[o + 2] = e[2]; }
+      else { glyph[i] = IX[q > .86 ? "O" : q > .66 ? "o" : q > .48 ? "." : q > .4 ? "c" : " "]; const e = up(tone, q > .75 ? 44 : L.snow > .5 ? -26 : -30); fg[o] = e[0]; fg[o + 1] = e[1]; fg[o + 2] = e[2]; }
+      fg[o + 3] = 255 * quiet[i];
+    }
+  }
+  function grass(g, time) {
+    const top = (x) => { const c = clamp((x / cw) | 0, 0, cols - 1); for (let j = Math.floor(D.front / sy) - 40; j < g.H; j++) if (land[Math.max(0, j) * W + c * 2] === 2) return Math.floor(j / 3); return rows; };
+    for (const q of reeds) {
+      q.top ??= top(q.x);
+      for (let k = 0; k < q.n; k++) {
+        const t = k / 11, bend = Math.sin(time * 1.1 + q.x * .01 + q.p) * t * t * 26 + t * t * 18, x = ((q.x + bend) / cw) | 0, y = q.top - k, tip = k === q.n - 1;
+        const c = mixRgb(L.grass, L.blade, .35 + .65 * (k / q.n)), i = y * cols + x;
+        if (x >= 0 && y >= 0 && x < cols) g.cell(x, y, tip && q.head && q.n > 6 ? "#" : bend > 9 * t + 3 ? "/" : "|", ...(tip && L.snow > .5 ? L.leaf2 : c), quiet[i] ?? 1);
+      }
+    }
+  }
+  function floating(g, time) {
+    for (const b of bits) {
+      const x = (b.x / cw) | 0, y = (b.y / ch) | 0, i = y * cols + x;
+      if (x < 0 || y < 0 || x >= cols || y >= rows || (b.wet && land[(y * 3 + 1) * W + x * 2])) continue;
+      const flip = Math.sin(time * 3 + b.q * 5), near = b.y > line + h * .1;
+      const c = b.kind === 3 ? [245, 249, 255] : mixRgb(YEAR[b.kind].leaf, YEAR[b.kind].leaf2, .5 + .4 * flip), a = quiet[i] * (b.kind === 3 && b.wet ? 1 - b.wet * 4 : 1);
+      g.cell(x, y, b.kind === 3 ? (b.vy > 46 ? "*" : ".") : b.kind === 0 ? (flip > 0 ? "o" : "c") : flip > .3 ? "%" : flip > -.4 ? "&" : "~", ...c, clamp(a));
+      if (b.kind === 2 && near && x + 1 < cols) g.cell(x + 1, y, flip > 0 ? "&" : "-", ...c, clamp(a));
+    }
+  }
+}
+
+function bigTree(g, time) {
+  const { root, tall } = D, { sx, sy } = g, wind = (x, y) => { const t = clamp((root[1] - y) / tall); return (Math.sin(time * .9 + y * .01) * 3.2 + Math.sin(time * 2.1 + x * .03) * 1.3) * t * t * 1.6 + D.gust * t * 14 * Math.sin(time * 9 + y * .05); };
+  lit.begin(); lit.light = [-.28, -.3];
+  for (const [ax, ay, bx, by, r0, r1] of tree) lit.limb(ax + wind(ax, ay), ay, bx + wind(bx, by), by, Math.max(1.5, r0), Math.max(1.3, r1), 0, 1);
+  for (const b of buds) {
+    if (b.k > L.leafy) continue;
+    const x = b.x + wind(b.x, b.y) + Math.sin(time * 2.4 + b.q * 20) * 1.2, i = (x / sx) | 0, j = (b.y / sy) | 0, light = clamp(.62 - (x - root[0]) / tall * .5 + (root[1] - b.y - tall * .55) / tall * .5 + (b.q - .5) * .3), n = b.q < .4 + .6 * L.big ? 3 : 2;
+    for (let q = 0; q < n; q++) for (let p = 0; p < n; p++) if (n < 3 || (p + q) % 4) lit.spot(i + p, j + q, 20 + b.q * 30, 2, b.pale, 0, light);
+  }
+  const leaves = [L.leaf.map((c) => c * .5), L.leaf, L.leaf2];
+  lit.paint((id, u, v, light, out) => {
+    if (id === 2) { skinTone(leaves, .3 + u * .7, light, out); return .3 + light * .7; }
+    skinTone(WOOD, .4, light, out);
+    if (v < -.1 && L.snow > .05) for (let c = 0; c < 3; c++) out[c] = mix(out[c], L.leaf2[c], L.snow * .85);
+    return light;
+  });
+  lit.over(mixRgb(L.bank, L.mid, .3), .55);
+}
+
+/** Someone in a red coat, at any age. `flip` draws them upside down for the water. */
+function person(flip, time) {
+  const A = AGES[age], H = height(), F = me.face, side = F < 0 ? -1 : 1, { ys, shore } = D, inWater = me.x > shore - H * .1;
+  const Y = (y) => (flip ? 2 * ys - y + 3 : y), X = (x, y) => (flip ? x + Math.sin(y * .11 - time * 2.1) * (2 + (ys - y) * .03) : x);
+  const B = A.wide, limb = (ax, ay, bx, by, r0, r1, z, id) => lit.limb(X(ax, ay), Y(ay), X(bx, by), Y(by), r0 * B, r1 * B, z, id), ball = (x, y, r, z, id) => lit.ball(X(x, y), Y(y), r, z, id, .5, 1, 0);
+  lit.begin(); lit.light = [L.sunX * me.x < 0 ? -.2 : .26, flip ? .3 : -.3];
+  const lean = A.stoop + me.bow * .1 + me.swing * .05, hip = [me.x, me.y], sx = hip[0] + Math.sin(lean) * F * H * .3, sy = hip[1] - Math.cos(lean) * H * .3;
+  me.feet.forEach((f, i) => {
+    const z = i ? -26 : 14, fy = path(f.x) - f.up - H * .02, [kx, ky] = joint(hip[0], hip[1], f.x, fy, H * .245, H * .245, -side);
+    limb(hip[0], hip[1], kx, ky, H * .056, H * .042, z, i ? 6 : 3);
+    limb(kx, ky, f.x, fy, H * .04, H * .022, z, i ? 9 : 2);
+    limb(f.x - side * H * .015, fy + H * .01, f.x + side * H * .085, fy + H * .012, H * .02, H * .016, z, i ? 9 : 2);
+  });
+  // A long coat: shoulders, back, and a hem that swings.
+  const mx = mix(hip[0], sx, .5) - F * H * (.012 + A.stoop * .09), my = mix(hip[1], sy, .5), hem = Math.sin(me.x / (H * .09)) * H * .014 * me.swing;
+  limb(hip[0] - F * H * .01 - hem, hip[1] + H * .1, mx, my, H * .083, H * .068, 24, 5);
+  limb(mx, my, sx, sy, H * .068, H * .06, 24, 5);
+  const nod = lean + A.stoop * .5 + me.bow * .42, hr = H * .062 * A.head, hx = sx + Math.sin(nod) * F * H * .13 * A.head, hy = sy - Math.cos(nod) * H * .128 * A.head;
+  limb(sx, sy, hx, hy, H * .03, H * .03, 20, 2);
+  ball(hx, hy, hr, 30, 2);
+  ball(hx - F * hr * .36, hy - hr * .3, hr * .98, 33, 4);
+  for (const i of [0, 1]) {
+    const z = i ? -24 : 46, swing = Math.sin((me.x / (H * .56)) * 6.283 + (i ? Math.PI : 0)) * .5 * me.swing + lean * .4, wide = me.out * (i ? 1 : -1);
+    let gx = sx + (Math.sin(swing) + .2 + .22 * me.bow) * F * H * .32 + wide * H * .2, gy = sy + Math.cos(swing) * H * .33 - me.out * H * .15;
+    if (A.stick && !i) { gx = sx + F * H * .21; gy = sy + H * .25; }
+    const [ex, ey] = joint(sx, sy, gx, gy, H * .18, H * .175, side);
+    limb(sx - F * H * .008, sy + H * .012, ex, ey, H * .04, H * .033, z, i ? 8 : 10); limb(ex, ey, gx, gy, H * .033, H * .026, z, i ? 8 : 10); ball(gx, gy, H * .03, z + 2, i ? 9 : 2);
+    if (A.stick && !i) { const tap = gx + F * H * (.06 + .05 * Math.sin((me.x / (H * .34)) * 6.283) * me.swing); limb(gx, gy - H * .03, tap, path(tap), H * .013, H * .011, z - 1, 7); }
+  }
+  // Below the surface there is only water.
+  const { W, sx: qx, sy: qy } = lit.grid, { depth: z } = lit;
+  for (let j = Math.max(0, lit.y0); j <= lit.y1; j++) for (let i = lit.x0, q = j * W + i; i <= lit.x1; i++, q++) {
+    if (z[q] < -1e5) continue;
+    const y = (j + .5) * qy, wet = !land[q];
+    if (flip ? !wet || y < ys || !inWater : wet && y > ys + 2 + Math.sin(i * .5 + time * 3) * 1.5 && (i + .5) * qx > shore - 8) z[q] = -1e6;
+  }
+}
+function paintPerson(clear) {
+  const hair = AGES[age].hair, HAIR = [hair.map((c) => c * .5), hair, hair.map((c) => Math.min(255, c * 1.3 + 20))], dim = mix(.78, 1.08, L.day);
+  lit.paint((id, u, v, light, out) => {
+    const far = id === 6 || id === 8 || id === 9;
+    skinTone(id === 5 || id === 8 || id === 10 ? COAT : id === 3 || id === 6 ? CLOTH : id === 4 ? HAIR : id === 7 ? WOOD : SKIN, id === 7 ? .7 : id === 10 ? .74 : id === 5 ? .46 : .56, light * dim * (far ? .66 : 1.1), out);
+    if (clear < 1) for (let c = 0; c < 3; c++) out[c] = mix(L.water[c], out[c], clear);
+    return light;
+  });
+}
+function reflection(g, time) {
+  if (me.x < D.shore - height() * .1) return;
+  person(true, time); paintPerson(.5);
+  // The name is on the surface, so the reflection stays underneath it.
+  for (let i = 0; i < named.length; i++) if (named[i]) { const x = i % g.cols, y = (i / g.cols) | 0; for (let q = 0; q < 6; q++) lit.depth[(y * 3 + (q >> 1)) * g.W + x * 2 + (q & 1)] = -1e9; }
+  lit.over(L.water, .7);
+}
+
+D.gust = 0;
+runScene({
+  canvas, step(s, dt) { D.gust = Math.max(0, (D.gust || 0) - dt * .8); step(s, dt); }, draw, settle: 2,
+  grid: { family: '"Overpass Mono"', weight: 700, size: 10, cell: [5, 9], set: " .`',-_:;\"~^!|/\\()[]<>+=*?coeszxvnOQ0S8%&$@#", fade: 20, hold: .04 },
+  track: () => [[me, ["x", "y", "face", "bow", "swing", "out"]], ...me.feet.map((f) => [f, ["x", "up"]]), ...rings.map((r) => [r, ["x", "r", "a"]]), ...bits.map((b) => [b, ["x", "y"]])],
+  setup(s) {
+    layout(s);
+    me.x = D.shore - height() * 1.5;
+    for (const f of me.feet) f.x = me.x;
+    say(OPEN);
+    document.getElementById("in").addEventListener("click", () => { hurry = true; s.refresh(5); });
+  },
+  resize: layout,
+  click(s, x, y) {
+    if (y > D.line) { ring(x, y, 170 + 170 * depth(y), 1.2); ring(x, y, 90 + 90 * depth(y), .9); return; }
+    D.gust = 1; // Shake the tree.
+    const kind = Math.round(turn) % 4;
+    if (kind < 3) for (let i = 0; i < 40; i++) { const b = buds[(Math.random() * buds.length) | 0]; if (b.k < L.leafy) bits.push({ kind, x: b.x, y: b.y, vx: (Math.random() - .5) * 60, vy: 10, land: D.line + 8 + Math.random() * D.h * .3, wet: 0, q: Math.random() * 9 }); }
+  },
+});
+</script>
+</body>
+</html>

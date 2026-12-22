@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shoal</title>
+<link rel="stylesheet" href="shared/base.css">
+<style>
+  body { color: #eef2ff; font: 400 17px/1.5 "Bricolage Grotesque", sans-serif; background: linear-gradient(#3d63d6, #1f2f9c 45%, #10134f) fixed; }
+  .intro { position: fixed; top: clamp(20px, 6vh, 56px); left: clamp(20px, 5vw, 80px); width: min(25rem, 80vw); }
+  h1 { font-size: clamp(2.6rem, 5vw, 4.4rem); font-weight: 800; line-height: 0.95; letter-spacing: -0.04em; margin-bottom: 1rem; }
+  .panel li + li { margin-top: 0.6rem; } .panel li a { font-weight: 700; }
+  .panel .row { display: flex; gap: 1.4rem; } .panel .row li { margin: 0; }
+  nav { position: fixed; left: clamp(20px, 5vw, 80px); right: clamp(20px, 5vw, 80px); bottom: clamp(18px, 4vh, 40px); display: flex; justify-content: space-between; }
+  nav a { font-size: clamp(1.3rem, 3.6vw, 3rem); font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; text-decoration: none; }
+  nav a[aria-current] { text-decoration: underline; text-decoration-thickness: 0.09em; text-underline-offset: 0.14em; }
+  @media (max-width: 640px) { body { font-size: 16px; } }
+</style>
+</head>
+<body>
+<canvas id="scene" aria-hidden="true"></canvas>
+<main class="intro"><h1></h1><section class="panel" aria-live="polite"></section></main>
+<nav aria-label="Main"></nav>
+<div class="controls"><button type="button" id="scatter">Scatter</button><button type="button" data-pause>Pause</button></div>
+<script src="shared/content.js"></script>
+<script src="shared/glyphs.js"></script>
+<script src="shared/scene.js"></script>
+<script src="shared/site.js"></script>
+<script>
+document.querySelector("h1").textContent = ME.name;
+const canvas = document.getElementById("scene");
+const site = makeSite({ nav: document.querySelector("nav"), panel: document.querySelector(".panel"), onShow: (p, first) => { if (!first) { gather(16); window.scene?.grid && layout(scene); window.scene?.refresh?.(3); } }, onHover: (p) => { if (p) gather(9); window.scene?.refresh?.(3); } });
+
+const ARMS = 8, NODES = 22;
+const oct = { x: 0, y: 0, R: 100, tilt: 0 };
+const arms = Array.from({ length: ARMS }, (_, i) => ({ side: (i - 3.5) / 3.5, seed: i * 1.7, x: new Float32Array(NODES), y: new Float32Array(NODES), reach: 0, tx: 0, ty: 0 }));
+let N, px, py, vx, vy, part, u, t, delay, tone, D = {};
+let one = 1, mood = 14, idea = null, ideaIn = 4; // one: 1 is an octopus, 0 is a loose school.
+
+function gather(seconds) { one = 1; mood = seconds; }
+function scatter() { one = 0; mood = 8; }
+site.start();
+
+function layout(s) {
+  const { width: w, height: h } = s.grid, small = w < 700;
+  D = { w, h, small, x: w * (small ? .54 : .61), y: h * (small ? .5 : .4) };
+  s.grid.setQuiet(boxesOf(canvas, ".intro > *, nav a, .controls"), .22, 34);
+  oct.R = Math.min(h * .15, w * (small ? .19 : .1));
+}
+
+function pose(time, pointer, dt) {
+  oct.x = D.x + Math.sin(time * .27) * oct.R * .6; oct.y = D.y + Math.sin(time * .43) * oct.R * .3;
+  oct.tilt = Math.sin(time * .35) * .12;
+  if ((ideaIn -= dt) < 0) { idea = idea ? null : site.pages[(Math.random() * 4) | 0]; ideaIn = idea ? 4 : 3 + Math.random() * 3; }
+  const want = site.hover || (pointer.active ? null : idea);
+  let goal = null;
+  if (want) { const o = canvas.getBoundingClientRect(), b = want.link.getBoundingClientRect(); goal = { x: b.left + b.width / 2 - o.left, y: b.top - o.top - 8 }; }
+  else if (pointer.active) goal = pointer;
+  let best = -1, near = 9;
+  if (goal) arms.forEach((a, i) => {
+    const d = Math.abs(Math.atan2(goal.y - oct.y, goal.x - oct.x) - (Math.PI / 2 - a.side * 1.5));
+    if (d < near) { near = d; best = i; }
+  });
+  arms.forEach((a, i) => {
+    a.reach += ((i === best ? 1 : 0) - a.reach) * .035;
+    if (i === best) { a.tx += (goal.x - a.tx) * (a.reach < .1 ? 1 : .12); a.ty += (goal.y - a.ty) * (a.reach < .1 ? 1 : .12); }
+    const seg = oct.R * 3.6 / NODES, base = Math.PI / 2 - a.side * 1.5 + oct.tilt;
+    let x = oct.x + a.side * oct.R * .55, y = oct.y + oct.R * (.75 - .3 * Math.abs(a.side));
+    const x0 = x, y0 = y;
+    for (let k = 0; k < NODES; k++) {
+      const s = k / (NODES - 1), v = 1 - s, bow = Math.sin(time * .9 + a.seed) * 60;
+      const qx = v * v * x0 + 2 * v * s * ((x0 + a.tx) / 2 + bow) + s * s * a.tx, qy = v * v * y0 + 2 * v * s * ((y0 + a.ty) / 2 + 40) + s * s * a.ty;
+      a.x[k] = mix(x, qx, a.reach); a.y[k] = mix(y, qy, a.reach);
+      const ang = base + Math.sin(s * 5 - time * 1.3 + a.seed) * (.25 + s) + (a.side < 0 ? -1 : 1) * -s * s * 1.7;
+      x += Math.cos(ang) * seg; y += Math.sin(ang) * seg;
+    }
+  });
+}
+
+function step(s, dt) {
+  const { time, pointer } = s, { w, h } = D, R = oct.R;
+  if ((mood -= dt) < 0) one ? scatter() : gather(15);
+  pose(time, pointer, dt);
+  const c = Math.cos(oct.tilt), sn = Math.sin(oct.tilt);
+  // The loose school turns in a great ring that drifts across the page.
+  const cx = w * (.55 + .16 * Math.sin(time * .4)), cy = h * (.46 + .1 * Math.sin(time * .53)), big = Math.min(w * .3, h * .36);
+  for (let i = 0; i < N; i++) {
+    delay[i] += (one - delay[i]) * dt * (1.1 + (i % 7) * .35);
+    const m = delay[i] > .5 ? 1 : 0;
+    let gx, gy, stiff;
+    if (m) {
+      stiff = 16;
+      if (part[i] < ARMS) {
+        // Fish stream out along one side of an arm and back along the other.
+        u[i] += (t[i] > 0 ? 1 : -1) * dt * .07;
+        if (u[i] > 1) { u[i] = 1; t[i] = -t[i]; } if (u[i] < 0) { u[i] = 0; t[i] = -t[i]; }
+        const a = arms[part[i]], f = u[i] * (NODES - 1), k = Math.min(NODES - 2, f | 0), r = f - k;
+        const dx = a.x[k + 1] - a.x[k], dy = a.y[k + 1] - a.y[k], d = Math.sqrt(dx * dx + dy * dy) || 1, wide = R * (.24 * (1 - u[i]) + .035) * t[i];
+        gx = a.x[k] + dx * r - (dy / d) * wide; gy = a.y[k] + dy * r + (dx / d) * wide;
+      } else {
+        // The head is a slow whirl of fish inside an egg shape.
+        u[i] += dt * (.5 - .3 * t[i]);
+        const lx = Math.cos(u[i]) * t[i] * R * .88, ly = Math.sin(u[i]) * t[i] * R * 1.18 - R * .62, taper = ly > 0 ? 1 - ly / R * .35 : 1;
+        gx = oct.x + (lx * taper) * c - ly * sn; gy = oct.y + lx * sn + ly * c;
+      }
+    } else {
+      stiff = 5;
+      const a = (i / N) * 6.283 * 3 + time * (.75 + (i % 5) * .05), r = big * (.62 + .4 * (((i * 7919) % 997) / 997)) * (1 + .16 * Math.sin(a * 3 + time) + .22 * (noise2(a * 1.3 + time * .2, i % 13) - .5));
+      gx = cx + Math.cos(a) * r * 1.25; gy = cy + Math.sin(a) * r * .72 + Math.sin(a * 2 + time) * 34;
+    }
+    let ax = (gx - px[i]) * stiff - vx[i] * (m ? 5 : 2.4), ay = (gy - py[i]) * stiff - vy[i] * (m ? 5 : 2.4);
+    if (pointer.active && !m) {
+      const dx = px[i] - pointer.x, dy = py[i] - pointer.y, d = Math.sqrt(dx * dx + dy * dy) || 1;
+      if (d < 170) { const k = (1 - d / 170) * 6500; ax += (dx / d) * k; ay += (dy / d) * k; }
+    }
+    vx[i] += clamp(ax, -5200, 5200) * dt; vy[i] += clamp(ay, -5200, 5200) * dt;
+    px[i] += vx[i] * dt; py[i] += vy[i] * dt;
+  }
+}
+
+function draw(s) {
+  const { grid: g, time } = s, R = oct.R;
+  g.clear();
+  for (let i = 0; i < N; i++) {
+    const v = Math.sqrt(vx[i] * vx[i] + vy[i] * vy[i]) || 1, dx = vx[i] / v, dy = vy[i] / v;
+    // Scales flash when a fish turns side-on to the light.
+    const flash = Math.abs(dx * .6 - dy * .8), l = .35 + .65 * flash * flash, x = px[i] / g.sx, y = py[i] / g.sy;
+    const r = mix(92, 255, l) * tone[i], gg = mix(132, 250, l) * tone[i], b = mix(226, 244, l);
+    g.put(x | 0, y | 0, r, gg, b, .95);
+    g.put((x - dx * 1.2) | 0, (y - dy * 1.2) | 0, r, gg, b, .75);
+    g.put((x - dx * 2.4) | 0, (y - dy * 2.4) | 0, r, gg, b, .4);
+  }
+  let whole = 0; for (let i = 0; i < N; i += 16) whole += delay[i] * 16 / N;
+  const show = smooth(.75, .98, whole);
+  if (show > .02) for (const e of [-1, 1]) {
+    const x = oct.x + e * R * .42, y = oct.y + R * .12, r = R * .2;
+    const look = s.pointer.active ? s.pointer : { x: oct.x + Math.sin(time * .5) * 400, y: oct.y + 200 }, lx = look.x - x, ly = look.y - y, d = Math.hypot(lx, ly) || 1;
+    for (let j = ((y - r) / g.sy) | 0; j <= (y + r) / g.sy; j++) for (let i = ((x - r) / g.sx) | 0; i <= (x + r) / g.sx; i++) {
+      const ex = (i + .5) * g.sx - x, ey = (j + .5) * g.sy - y;
+      if (ex * ex + ey * ey > r * r) continue;
+      const pupil = Math.abs(ex - (lx / d) * r * .3) < r * .5 && Math.abs(ey - (ly / d) * r * .25) < r * .2;
+      pupil ? g.put(i, j, 12, 14, 58, show) : g.put(i, j, 255, 176, 92, show);
+    }
+  }
+  g.resolve(.3);
+}
+
+runScene({
+  canvas, step, draw, settle: 5,
+  grid: { family: '"Overpass Mono"', weight: 700, size: 11, cell: [6, 10], fade: 26, hold: .03 },
+  track: () => [px, py],
+  setup(s) {
+    layout(s);
+    N = Math.round(clamp(innerWidth * innerHeight / 330, 1500, 4200));
+    [px, py, vx, vy, u, t, delay, tone] = Array.from({ length: 8 }, () => new Float32Array(N));
+    part = new Uint8Array(N);
+    for (let i = 0; i < N; i++) {
+      const arm = i < N * .56;
+      part[i] = arm ? i % ARMS : ARMS;
+      u[i] = arm ? Math.random() ** 1.35 : Math.random() * 6.28; t[i] = arm ? Math.random() * 2 - 1 : Math.sqrt(Math.random());
+      tone[i] = .8 + Math.random() * .2; delay[i] = 1;
+      px[i] = Math.random() * D.w; py[i] = Math.random() * D.h;
+    }
+    document.getElementById("scatter").addEventListener("click", () => { scatter(); s.refresh(2); });
+  },
+  resize: layout,
+  click: () => (one ? scatter() : gather(15)),
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The river</title>
+<link rel="stylesheet" href="shared/base.css">
+<style>
+  :root { --ink: #17342f; }
+  body { background: linear-gradient(#d9e2cf, #b9d0c1 55%, #94b9ae) fixed; color: var(--ink); font: 500 19px/1.45 "Alegreya", serif; }
+  .say { position: fixed; top: clamp(24px, 7vh, 64px); left: clamp(20px, 6vw, 92px); width: min(33rem, 86vw); }
+  .say h2 { font-size: clamp(1.7rem, 2.9vw, 2.5rem); font-weight: 700; line-height: 1.1; letter-spacing: -0.01em; text-wrap: balance; }
+  .say p { margin-top: 0.6rem; }
+  /* The name stands in the water. */
+  h1 { position: fixed; top: 57%; left: 50%; transform: translate(-50%, -50%); font-size: min(25vw, 46vh); font-weight: 800; line-height: 1; letter-spacing: -0.02em; white-space: nowrap; pointer-events: none; }
+  .byline { position: fixed; left: clamp(20px, 6vw, 92px); right: clamp(20px, 6vw, 92px); bottom: clamp(16px, 4vh, 34px); display: flex; flex-wrap: wrap; gap: 0.3rem 1.4rem; }
+  .byline span { font-weight: 800; }
+  .controls { font-weight: 600; }
+  @media (max-width: 640px) { body { font-size: 17px; } .say { top: 84px; } h1 { font-size: 27vw; } }
+</style>
+</head>
+<body>
+<canvas id="scene" aria-hidden="true"></canvas>
+<main>
+  <section class="say" aria-live="polite"><h2>You can't step into the same river twice.</h2><p>Heraclitus is supposed to have said that. Click the water and check.</p></section>
+  <h1></h1>
+</main>
+<div class="controls"><button type="button" id="in">Step in</button><button type="button" data-pause>Pause</button></div>
+<script src="shared/content.js"></script>
+<script src="shared/glyphs.js"></script>
+<script src="shared/scene.js"></script>
+<script src="shared/lit.js"></script>
+<script src="shared/site.js"></script>
+<script>
+const canvas = document.getElementById("scene"), name = document.querySelector("h1");
+name.textContent = ME.name;
+document.querySelector("main").append(byline());
+const INK = [20, 58, 54], FOAM = [246, 250, 238];
+let F = {}, lit, lines, bent, touchedBox = null, N = 0, px, py, vx, vy, ink, quick, gen, rings = [], leaves = [], shore = [];
+
+/* ---------- how the water moves ---------- */
+/** Distance to the nearest letter, then a current that slides along the letters and never through them. */
+function layout(s) {
+  const { width: w, height: h } = s.grid, q = 4, W = Math.ceil(w / q) + 2, H = Math.ceil(h / q) + 2;
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const k = c.getContext("2d", { willReadFrequently: true }), st = getComputedStyle(name), b = name.getBoundingClientRect();
+  k.scale(1 / q, 1 / q);
+  k.font = `${st.fontWeight} ${st.fontSize} ${st.fontFamily}`; k.letterSpacing = st.letterSpacing;
+  const mark = el("span", { style: "display:inline-block;width:0;height:0" }); name.append(mark);
+  const base = mark.getBoundingClientRect().bottom; mark.remove();
+  k.fillText(ME.name, b.left, base);
+  const a = k.getImageData(0, 0, W, H).data, d = new Float32Array(W * H);
+  for (let i = 0; i < d.length; i++) d[i] = a[i * 4 + 3] > 110 ? 0 : 1e4;
+  for (let y = 1; y < H; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x; d[i] = Math.min(d[i], d[i - 1] + 1, d[i - W] + 1, d[i - W - 1] + 1.414, d[i - W + 1] + 1.414); }
+  for (let y = H - 2; y >= 0; y--) for (let x = W - 2; x > 0; x--) { const i = y * W + x; d[i] = Math.min(d[i], d[i + 1] + 1, d[i + W] + 1, d[i + W + 1] + 1.414, d[i + W - 1] + 1.414); }
+  const mid = (b.top + b.bottom) / 2 + b.height * .06, reach = Math.min(150, b.height * .36), psi = new Float32Array(W * H), ux = new Float32Array(W * H), uy = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x, e = clamp((d[i] * q) / reach), Y = y * q, wave = (noise2(x * q * .0042, Y * .006) - .5) * 74 + (noise2(x * q * .012 + 9, Y * .017) - .5) * 22;
+    psi[i] = mid + (Y - mid + wave) * e * (1.5 - .5 * e * e); // Level inside the letters, so nothing crosses their edge.
+    d[i] *= q;
+  }
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x; ux[i] = (psi[i + W] - psi[i - W]) / (2 * q); uy[i] = -(psi[i + 1] - psi[i - 1]) / (2 * q); }
+  F = { w, h, q, W, H, d, ux, uy, psi };
+  // The same current for every sample: which line of flow it is on, and how far along.
+  const G = s.grid, n = G.W * G.H;
+  lines = { psi: new Float32Array(n), along: new Float32Array(n), wob: new Float32Array(n), edge: new Float32Array(n) };
+  bent = new Float32Array(n);
+  for (let y = 0, i = 0; y < G.H; y++) for (let x = 0; x < G.W; x++, i++) {
+    const X = (x + .5) * G.sx, Y = (y + .5) * G.sy, e = at(d, X, Y);
+    lines.psi[i] = at(psi, X, Y); lines.along[i] = X + (noise2(X * .006, Y * .008 + 40) - .5) * 160 + clamp(1 - e / reach) * 60;
+    lines.wob[i] = X * .0075 + Y * .011 + noise2(X * .004 + 70, Y * .006) * 7; lines.edge[i] = e;
+  }
+  lit ||= new Lit(G);
+  // Water laps at the letters: every sample close to one, with its distance.
+  shore = [];
+  const g = s.grid;
+  for (let y = 0; y < g.H; y++) for (let x = 0; x < g.W; x++) { const e = at(d, (x + .5) * g.sx, (y + .5) * g.sy); if (e > 1 && e < 30) shore.push(x, y, e, noise2(x * .07, y * .07) * 9); }
+  g.setQuiet(boxesOf(canvas, ".say > *, .byline > *, .controls > *"), .08, 40);
+  if (N) for (let i = 0; i < N; i++) if (px[i] > w || py[i] > h || at(d, px[i], py[i]) < 2) enter(i, true);
+}
+function at(f, x, y) { const X = clamp(x / F.q, 1, F.W - 2.01), Y = clamp(y / F.q, 1, F.H - 2.01), i = X | 0, j = Y | 0, u = X - i, v = Y - j, k = j * F.W + i; return (f[k] * (1 - u) + f[k + 1] * u) * (1 - v) + (f[k + F.W] * (1 - u) + f[k + F.W + 1] * u) * v; }
+
+/** A new drop. It has never been here before. */
+function enter(i, anywhere) {
+  do { px[i] = anywhere ? Math.random() * F.w : -Math.random() * 60; py[i] = Math.random() * F.h; } while (anywhere && at(F.d, px[i], py[i]) < 3);
+  vx[i] = 90; vy[i] = 0; gen[i]++;
+}
+
+function step(s, dt) {
+  const { time, pointer } = s, { w, h } = F, step_ = pointer.active ? pointer : null;
+  if (step_) { foot.x += (step_.x - foot.x) * (foot.k < .05 ? 1 : .2); foot.y += (step_.y - foot.y) * (foot.k < .05 ? 1 : .2); }
+  foot.k += ((step_ ? 1 : 0) - foot.k) * .06;
+  for (let i = 0; i < N; i++) {
+    const x = px[i], y = py[i], speed = 92 * quick[i] * (.8 + .4 * noise2(x * .003 - time * .22, y * .008));
+    let ax = at(F.ux, x, y) * speed, ay = at(F.uy, x, y) * speed + Math.sin(time * .8 + x * .011 + y * .02) * 5;
+    if (step_) { // Your foot: water slows, parts and closes behind it.
+      const dx = x - foot.x, dy = y - foot.y, d2 = dx * dx + dy * dy;
+      if (d2 < 9000) { const d = Math.sqrt(d2) || 1, k = (1 - d / 95) ** 2 * 420; ax += (dx / d) * k * .4; ay += (dy / d) * k + (dy > 0 ? 1 : -1) * k * .25; }
+    }
+    for (const r of rings) { const dx = x - r.x, dy = y - r.y, d = Math.sqrt(dx * dx + dy * dy) || 1, e = (d - r.r) / 26; if (e > -1 && e < 1) { const k = (1 - e * e) * 95 * r.a; ax += (dx / d) * k; ay += (dy / d) * k; } }
+    vx[i] += (ax - vx[i]) * .16; vy[i] += (ay - vy[i]) * .16;
+    px[i] += vx[i] * dt; py[i] += vy[i] * dt;
+    // Never let a drop inside a letter.
+    if (at(F.d, px[i], py[i]) < 2) { px[i] = x + 14 * dt; py[i] = y + (at(F.d, x, y + 5) > at(F.d, x, y - 5) ? 40 : -40) * dt; }
+    if (px[i] > w + 20 || py[i] < -30 || py[i] > h + 30) enter(i);
+  }
+  for (const r of rings) { r.r += (150 - r.r * .16) * dt; r.a = Math.max(0, 1 - r.r / r.max); }
+  rings = rings.filter((r) => r.a > .02);
+  for (const l of leaves) {
+    const e = at(F.d, l.x, l.y), ax = at(F.ux, l.x, l.y) * 74, ay = at(F.uy, l.x, l.y) * 74 + Math.sin(time * .7 + l.seed) * 6;
+    // Leaves are wide, so they keep their distance from the stones.
+    const nx = at(F.d, l.x + 6, l.y) - at(F.d, l.x - 6, l.y), ny = at(F.d, l.x, l.y + 6) - at(F.d, l.x, l.y - 6), k = e < 24 ? (24 - e) * .35 : 0;
+    let fx = 0, fy = 0;
+    if (step_) { const dx = l.x - foot.x, dy = l.y - foot.y, d = Math.hypot(dx, dy) || 1; if (d < 90) { fx = (dx / d) * (90 - d); fy = (dy / d) * (90 - d); } }
+    l.vx += (ax + nx * k + fx - l.vx) * .05; l.vy += (ay + ny * k + fy - l.vy) * .05;
+    l.x += l.vx * dt; l.y += l.vy * dt; l.turn += (l.spin + l.vy * .012) * dt;
+    if (l.x > w + 40 || l.y < -40 || l.y > h + 40) fall(l);
+  }
+}
+function fall(l, x = -40 - Math.random() * 260) { Object.assign(l, { x, y: F.h * (.12 + Math.random() * .8), vx: 60, vy: 0, turn: Math.random() * 6, spin: (Math.random() - .5) * .9, seed: Math.random() * 9 }); if (x > 0) while (at(F.d, l.x, l.y) < 30) { l.x = Math.random() * F.w; l.y = Math.random() * F.h; } }
+
+/* ---------- stepping in ---------- */
+let met = null, times = 0;
+function stepIn(s, x, y) {
+  for (let i = 0; i < 3; i++) setTimeout(() => rings.push({ x, y, r: 6, a: 1, max: 250 - i * 45 }), i * 230);
+  const [h2, p] = document.querySelectorAll(".say > *"), touched = [];
+  for (let i = 0; i < N; i++) if (Math.hypot(px[i] - x, py[i] - y) < 105) touched.push([i, gen[i]]);
+  times++;
+  if (!touched.length) { h2.textContent = "That's a stone."; p.textContent = "Try the water."; times--; }
+  else if (!met) { h2.textContent = `You stepped in. ${touched.length} drops touched your foot.`; p.textContent = "Wait a little, then step in again."; }
+  else {
+    const left = met.drops.filter(([i, g]) => gen[i] === g).length, both = touched.filter(([i, g]) => met.drops.some((d) => d[0] === i && d[1] === g)).length;
+    const age = Math.max(1, Math.round(s.time - met.at)), sec = age === 1 ? "one second" : age + " seconds";
+    h2.textContent = both ? `${both} of those drops ${both === 1 ? "was" : "were"} here last time.` : "Not one of those drops was here last time.";
+    p.textContent = `${left ? `Of the ${met.drops.length} you met before, ${left} ${left === 1 ? "is" : "are"} still in view.` : `The ${met.drops.length} you met before have all gone.`} You are ${sec} older too, so it isn't quite the same foot.`;
+  }
+  if (touched.length) met = { drops: touched, at: s.time };
+  s.grid.setQuiet(boxesOf(canvas, ".say > *, .byline > *, .controls > *"), .08, 40);
+}
+
+/* ---------- drawing ---------- */
+const LEAF = [[hex("#8e2a1c"), hex("#cf4a2a"), hex("#f4a05c")], [hex("#8a5312"), hex("#dd9a2c"), hex("#ffdf8a")], [hex("#6d1f2a"), hex("#b23540"), hex("#ee8f76")]];
+/** Every sample of a floating leaf: a pointed oval with ribs, turning as it goes. */
+function leafShape(l, put, ox, oy) {
+  const { sx, sy } = scene_.grid, c = Math.cos(l.turn), n = Math.sin(l.turn), R = l.size;
+  for (let j = Math.floor((l.y + oy - R) / sy); j <= (l.y + oy + R) / sy; j++) for (let i = Math.floor((l.x + ox - R) / sx); i <= (l.x + ox + R) / sx; i++) {
+    const x = (i + .5) * sx - l.x - ox, y = (j + .5) * sy - l.y - oy, u = (x * c + y * n) / R, v = (y * c - x * n) / R;
+    const t = (u + 1) / 1.7, wide = t < 0 || t > 1 ? 0 : .52 * Math.sin(Math.PI * t ** .8) ** .85;
+    if (Math.abs(v) > wide && !(u > .68 && u < 1 && Math.abs(v) < .06)) continue;
+    const rib = ((u * 3.6 - Math.abs(v) * 3) % 1 + 1) % 1;
+    put(i, j, u, v, Math.abs(v) < .06 || rib < .16, clamp(.62 - v * .5 + .1 * Math.sin(u * 9)));
+  }
+}
+const SOFT = new Float32Array(4096), WAVE = new Float32Array(1024);
+for (let i = 0; i < 1024; i++) WAVE[i] = Math.sin((i / 1024) * 6.2832);
+for (let i = 0; i < 4096; i++) { let a = 0; for (const [f, k] of [[64, .6], [160, .4]]) { const x = (i / 4096) * f, j = x | 0, u = smooth(0, 1, x - j); a += k * mix(hash2(j % f, f), hash2((j + 1) % f, f), u); } SOFT[i] = smooth(.4, .66, a); }
+let scene_;
+/** The river itself: lines of flow, with darker reaches that travel along them. */
+function current(s) {
+  const { grid: g, time, pointer } = s, { W, H, sx, sy, buf } = g, { psi, along, wob, edge } = lines, gap = 27;
+  bent.fill(0);
+  const near = (x, y, r, fn) => { for (let j = Math.max(0, ((y - r) / sy) | 0); j < Math.min(H, (y + r) / sy); j++) for (let i = Math.max(0, ((x - r) / sx) | 0); i < Math.min(W, (x + r) / sx); i++) { const dx = (i + .5) * sx - x, dy = (j + .5) * sy - y, d = Math.sqrt(dx * dx + dy * dy); if (d < r) fn(j * W + i, d, dy); } };
+  if (foot.k > .02) { // Water parts round your foot.
+    const mid = at(F.psi, foot.x, foot.y);
+    near(foot.x, foot.y, 92, (q, d) => { bent[q] += (mid - psi[q]) * foot.k * (1 - smooth(16, 92, d)); });
+  }
+  for (const r of rings) near(r.x, r.y, r.r + 30, (q, d) => { const e = (d - r.r) / 30; if (e > -1) bent[q] += Math.sin(e * 3.1416) * 13 * r.a; });
+  const t1 = time * 105, t2 = (time * 1.15) / 6.2832;
+  for (let q = 0, n = W * H; q < n; q++) {
+    if (edge[q] < 2.5) continue;
+    const p = (psi[q] + bent[q] + 8 * WAVE[((wob[q] / 6.2832 - t2) * 1024) & 1023]) / gap, row = Math.floor(p), f = p - row;
+    if (f > .15) continue;
+    // Each line has its own pace and its own pattern of strong and faint reaches.
+    const h = hash2(row, 7), a = (.16 + .84 * SOFT[((along[q] - t1 * (.75 + h * .5)) * .8 + h * 4096) & 4095]) * (.5 + .5 * hash2(row, 3));
+    if (a < .1) continue;
+    // Faint reaches stay whole lines and only lose colour, towards the water behind them.
+    const j = q * 4, y = q / n, k = Math.min(1, a * 1.15);
+    buf[j] = mix(mix(206, 150, y), INK[0], k) * .92; buf[j + 1] = mix(mix(219, 188, y), INK[1], k) * .92; buf[j + 2] = mix(mix(202, 176, y), INK[2], k) * .92; buf[j + 3] = .92;
+  }
+}
+const foot = { x: 0, y: 0, k: 0 };
+function draw(s) {
+  scene_ = s;
+  const { grid: g, time } = s, { sx, sy } = g;
+  g.clear();
+  // Small waves that lap at the stones.
+  for (let i = 0; i < shore.length; i += 4) {
+    const e = shore[i + 2], v = WAVE[((e * .52 - time * 1.5 + shore[i + 3]) * 162.97) & 1023];
+    if (v > .55) g.put(shore[i], shore[i + 1], ...(e < 11 ? FOAM : INK), (e < 11 ? .95 : .5) * (v - .45) * 1.8 * (1 - e / 34));
+  }
+  current(s);
+  // Drops of light ride along on top.
+  for (let i = 0; i < N; i++) {
+    const v = Math.sqrt(vx[i] * vx[i] + vy[i] * vy[i]) || 1, dx = vx[i] / v, dy = vy[i] / v;
+    for (let k = 0; k < 4; k++) g.put(((px[i] - dx * k * sx) / sx) | 0, ((py[i] - dy * k * sx) / sy) | 0, FOAM[0], FOAM[1], FOAM[2], ink[i] * (1 - k / 4));
+  }
+  for (const r of rings) for (const [off, k] of [[0, 1], [-13, .5]]) {
+    const R = r.r + off; if (R < 4) continue;
+    for (let a = 0; a < 6.283; a += sx / R) { const x = r.x + Math.cos(a) * R, y = r.y + Math.sin(a) * R; if (at(F.d, x, y) > 2) { g.put((x / sx) | 0, (y / sy) | 0, ...FOAM, r.a * k); g.put((x / sx) | 0, ((y + 4) / sy) | 0, ...INK, r.a * k * .8); } }
+  }
+  for (const l of leaves) leafShape(l, (i, j) => g.put(i, j, ...INK, .55), 6, 9);
+  g.resolve(.2);
+  lit.begin();
+  leaves.forEach((l, k) => leafShape(l, (i, j, u, v, vein, light) => lit.spot(i, j, k, l.kind, vein ? 1 : 0, v, light), 0, 0));
+  lit.paint((id, vein, v, light, out) => { skinTone(LEAF[id], vein ? .95 : v < 0 ? .62 : .4, light, out); return light; });
+  lit.over(INK, .74);
+}
+
+runScene({
+  canvas, step, draw, settle: 3,
+  grid: { family: '"Overpass Mono"', weight: 700, size: 11, cell: [6, 10], set: " .`',-_~/\\|()=:;^", soft: true, fade: 22, hold: .05 },
+  track: () => [px, py, ...leaves.map((l) => [l, ["x", "y", "turn"]]), ...rings.map((r) => [r, ["r", "a"]]), [foot, ["x", "y", "k"]]],
+  setup(s) {
+    layout(s);
+    N = Math.round(clamp((innerWidth * innerHeight) / 1500, 300, 1000));
+    [px, py, vx, vy, ink, quick, gen] = Array.from({ length: 7 }, () => new Float32Array(N));
+    for (let i = 0; i < N; i++) { enter(i, true); ink[i] = .5 + Math.random() * .5; quick[i] = .75 + Math.random() * .5; }
+    leaves = Array.from({ length: innerWidth < 700 ? 4 : 8 }, (_, i) => ({ kind: i % 3, size: (innerWidth < 700 ? 22 : 36) + (i * 5) % 11 }));
+    leaves.forEach((l, i) => fall(l, i < 6 ? Math.random() * F.w : undefined));
+    document.getElementById("in").addEventListener("click", () => { const l = [.25, .5, .75, .4][times % 4]; stepIn(s, F.w * l, F.h * .84); s.refresh(1); });
+  },
+  resize: layout,
+  click: stepIn,
+});
+</script>
+</body>
+</html>

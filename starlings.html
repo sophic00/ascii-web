@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Starlings</title>
+<link rel="stylesheet" href="shared/base.css">
+<style>
+  :root { --ink: #1d2338; }
+  body {
+    color: var(--ink); font: 500 17px/1.5 "Familjen Grotesk", sans-serif;
+    background: linear-gradient(#7f9cbd 0%, #a9b4c8 34%, #dcc0bd 62%, #f3b98a 84%, #f6a56c 100%) fixed;
+  }
+  main { position: fixed; left: clamp(16px, 5vw, 80px); right: clamp(16px, 5vw, 80px); bottom: clamp(24px, 6vh, 60px); }
+  /* The name is the roost: birds land on the tops of these letters. */
+  h1 { font-size: clamp(5rem, min(21vw, 38vh), 19rem); line-height: 0.8; letter-spacing: -0.05em; font-weight: 700; margin-left: -0.04em; width: max-content; }
+  .about { display: grid; grid-template-columns: minmax(0, 34rem) auto; justify-content: space-between; align-items: end; gap: 1.5rem 3rem; margin-top: clamp(20px, 4vh, 40px); }
+  .about ul { display: flex; gap: 1.5rem; }
+  .about a:hover { text-decoration-thickness: 3px; }
+  .controls { position: fixed; top: 24px; right: clamp(16px, 5vw, 80px); display: flex; gap: 1.5rem; }
+  .controls { transition: color 2s; } .late .controls { color: #fdeedd; }
+  .controls button { padding: 6px 0; font-weight: 600; }
+  .controls button:hover { text-decoration: underline; text-underline-offset: 0.22em; }
+  @media (max-width: 760px) { .about { grid-template-columns: 1fr; } body { font-size: 16px; } }
+</style>
+</head>
+<body>
+<canvas id="scene" aria-hidden="true"></canvas>
+<main></main>
+<div class="controls">
+  <button type="button" id="clap">Clap</button>
+  <button type="button" data-pause>Pause</button>
+</div>
+
+<script src="shared/content.js"></script>
+<script src="shared/glyphs.js"></script>
+<script src="shared/scene.js"></script>
+<script>
+const title = el("h1", {}, ME.name);
+document.querySelector("main").append(title,
+  el("div", { class: "about" },
+    el("div", {}, el("p", {}, ME.role), el("p", {}, ME.before), el("p", {}, ME.now)),
+    el("nav", { "aria-label": "Links" }, el("ul", {}, ...linkList().map((a) => el("li", {}, a))))));
+
+const canvas = document.getElementById("scene");
+const FLY = 0, LAND = 1, PERCH = 2, POUR = 3, ASLEEP = 4;
+const INK = [24, 29, 48];
+const CELL = 34; // Neighbour search grid, in pixels.
+let N = 0, px, py, pz, vx, vy, vz, state, slotOf, rest;
+let slots = [], free = [], wires = [], pole, backdrop;
+let head, crowd, next, gw, gh;
+const hawk = { x: 0, y: 0, active: false, next: 7, t: 0, dir: 1, speed: 0 };
+let calmFor = 0; // Seconds since the last scare. Birds settle as it grows.
+
+/* ---------- one evening, over and over ---------- */
+// Afternoon, then dusk, when the flock pours down into the name. Quiet, then dawn, when it bursts out.
+const POURS = 44, NIGHT = 59, DAWN = 71, DAY = 96;
+const SKIES = [ // Afternoon (the same as the page behind), dusk and dawn.
+  "#7f9cbd 0%, #a9b4c8 34%, #dcc0bd 62%, #f3b98a 84%, #f6a56c 100%",
+  "#343b66 0%, #6b5886 34%, #c66f79 62%, #f28c56 84%, #ffb461 100%",
+  "#a3c2d3 0%, #d2dcda 34%, #f8ddcd 62%, #fbd2b4 84%, #f8c39c 100%",
+], light = { dusk: 0, dawn: 0 };
+let hour = 8, inside = [], bed, waking = [];
+function clock(dt) {
+  hour += dt;
+  if (hour > DAY) hour -= DAY;
+  const dusk = smooth(28, POURS + 9, hour) * (1 - smooth(DAWN - 4, DAWN + 5, hour)), dawn = smooth(DAWN - 6, DAWN + 3, hour) * (1 - smooth(DAWN + 8, DAY, hour));
+  light.dusk += (dusk - light.dusk) * .03; light.dawn += (dawn - light.dawn) * .03;
+  document.body.classList.toggle("late", light.dusk > .5 && light.dawn < .5);
+}
+function wake(i) { // Out of the top of a letter, all at once.
+  state[i] = FLY; px[i] = bed[i * 2]; py[i] = bed[i * 2 + 1]; pz[i] = (Math.random() - .5) * 60;
+  vx[i] = (Math.random() - .5) * 220; vy[i] = -180 - Math.random() * 260; vz[i] = (Math.random() - .5) * 120;
+}
+
+/* ---------- places to land ---------- */
+function letterTops() {
+  // Draw the name off screen and find the highest ink in each column.
+  const b = title.getBoundingClientRect(), st = getComputedStyle(title);
+  const c = document.createElement("canvas"), pad = 40;
+  c.width = Math.ceil(b.width) + pad * 2; c.height = Math.ceil(b.height) + pad * 2;
+  const g = c.getContext("2d", { willReadFrequently: true });
+  g.font = `${st.fontWeight} ${st.fontSize} ${st.fontFamily}`;
+  g.letterSpacing = st.letterSpacing;
+  g.textBaseline = "alphabetic";
+  // Baseline position comes from the page itself, through a zero-height marker.
+  const mark = el("span", { style: "display:inline-block;width:0;height:0" });
+  title.append(mark);
+  const base = mark.getBoundingClientRect().bottom;
+  mark.remove();
+  g.fillText(ME.name, pad, base - b.top + pad);
+  const d = g.getImageData(0, 0, c.width, c.height).data, out = [];
+  for (let x = pad; x < c.width - pad; x += 9) {
+    let y = 0;
+    while (y < c.height && d[(y * c.width + x) * 4 + 3] < 128) y++;
+    if (y < c.height) out.push({ x: b.left + x - pad, y: b.top + y - pad, y0: y });
+  }
+  // Anywhere well inside a letter is a place to sleep.
+  inside = [];
+  const solid = (x, y) => d[(clamp(y, 0, c.height - 1) * c.width + clamp(x, 0, c.width - 1)) * 4 + 3] > 128;
+  for (let y = pad; y < c.height - pad; y += 7) for (let x = pad; x < c.width - pad; x += 7) if (solid(x - 9, y) && solid(x + 9, y) && solid(x, y - 9) && solid(x, y + 9)) inside.push([b.left + x - pad, b.top + y - pad]);
+  inside.sort((p, q) => p[0] - q[0]);
+  // Only level ground: skip steep sides of letters.
+  return out.filter((p, i) => Math.abs(p.y - (out[i - 1]?.y ?? p.y)) < 7 && Math.abs(p.y - (out[i + 1]?.y ?? p.y)) < 7);
+}
+
+function layout(s) {
+  const { width: w, height: h } = s.grid;
+  const top = title.getBoundingClientRect().top;
+  const small = w < 640;
+  pole = { x: Math.round((w * (small ? .955 : .78)) / s.grid.cw) * s.grid.cw, top: Math.min(top - clamp(h * .19, 100, small ? 190 : 170), h * .5), arm: small ? 44 : 78 };
+  wires = [];
+  for (let i = 0; i < 3; i++) {
+    const y = pole.top + 16 + (i % 2) * 30, dx = (i - 1) * pole.arm;
+    wires.push({ x0: -30, y0: y - 46 - i * 9, x1: pole.x + dx, y1: y, sag: 46 + i * 9 });
+    wires.push({ x0: pole.x + dx, y0: y, x1: w + 30, y1: y - 26 - i * 7, sag: 12 + i * 3 });
+  }
+  slots = [];
+  for (const wire of wires) for (let x = Math.max(6, wire.x0); x < Math.min(w - 6, wire.x1); x += 10) slots.push({ x, y: wireY(wire, x) });
+  slots.push(...letterTops());
+  for (const p of slots) p.bird = -1;
+  free = slots.map((_, i) => i);
+  for (let i = 0; i < N; i++) if (state[i] !== FLY) state[i] = FLY;
+  s.grid.setQuiet(boxesOf(canvas, ".controls"), .1, 36);
+  backdrop = paintBackdrop(s.grid);
+}
+const wireY = (w, x) => { const t = (x - w.x0) / (w.x1 - w.x0); return mix(w.y0, w.y1, t) + w.sag * 4 * t * (1 - t); };
+
+function paintBackdrop(g) {
+  const c = document.createElement("canvas");
+  c.width = g.W; c.height = g.H;
+  const k = c.getContext("2d", { willReadFrequently: true });
+  k.scale(1 / g.sx, 1 / g.sy);
+  k.strokeStyle = k.fillStyle = "#000";
+  k.lineWidth = g.cw * 2; k.beginPath(); k.moveTo(pole.x, pole.top - 34); k.lineTo(pole.x, g.height + 20); k.stroke();
+  k.lineWidth = 7;
+  for (const [y, r] of [[18, 1.15], [48, 1.15]]) { k.beginPath(); k.moveTo(pole.x - pole.arm * r, pole.top + y); k.lineTo(pole.x + pole.arm * r, pole.top + y); k.stroke(); }
+  k.lineWidth = 3;
+  for (const s of [-1, 1]) { k.beginPath(); k.moveTo(pole.x, pole.top + 84); k.lineTo(pole.x + s * pole.arm * .7, pole.top + 50); k.stroke(); }
+  for (const w of wires) k.fillRect(w.x1 < g.width ? w.x1 - 3 : w.x0 - 3, (w.x1 < g.width ? w.y1 : w.y0) - 10, 6, 12);
+  const poleArt = k.getImageData(0, 0, g.W, g.H).data;
+  const a = new Float32Array(g.W * g.H);
+  for (let i = 0; i < a.length; i++) a[i] = poleArt[i * 4 + 3] / 255;
+  for (const w of wires) for (let x = 0; x < g.W; x++) {
+    const X = (x + .5) * g.sx;
+    if (X < w.x0 || X > w.x1) continue;
+    const y = Math.round(wireY(w, X) / g.sy);
+    if (y >= 0 && y < g.H) a[y * g.W + x] = Math.max(a[y * g.W + x], .5);
+  }
+  return a;
+}
+
+/* ---------- the flock ---------- */
+function setFlock(n) {
+  N = n;
+  [px, py, pz, vx, vy, vz, rest] = Array.from({ length: 7 }, () => new Float32Array(n));
+  state = new Uint8Array(n);
+  bed = new Float32Array(n * 2);
+  slotOf = new Int32Array(n).fill(-1);
+  next = new Int32Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * 6.28, d = Math.sqrt(Math.random()) * 200;
+    px[i] = innerWidth * .5 + Math.cos(a) * d * 1.8; py[i] = innerHeight * .26 + Math.sin(a) * d * .7; pz[i] = (Math.random() - .5) * 200;
+    vx[i] = 150 + Math.random() * 40; vy[i] = (Math.random() - .5) * 60;
+  }
+}
+
+function leave(i, fx, fy, push) {
+  if (slotOf[i] >= 0) { slots[slotOf[i]].bird = -1; free.push(slotOf[i]); slotOf[i] = -1; }
+  if (state[i] === PERCH) {
+    const dx = px[i] - fx, d = Math.hypot(dx, py[i] - fy) || 1;
+    vx[i] = (dx / d) * push * .8 + (Math.random() - .5) * 120; vy[i] = -push * (.6 + Math.random() * .6); vz[i] = (Math.random() - .5) * 100;
+  }
+  state[i] = FLY;
+  rest[i] = 0;
+}
+function clap(x, y) {
+  calmFor = -4;
+  if (hour > POURS - 4 && hour < DAWN) { hour = DAWN; for (let i = 0; i < N; i++) if (state[i] === ASLEEP) wake(i); else if (state[i] === POUR) state[i] = FLY; }
+  for (let i = 0; i < N; i++) {
+    const d = Math.hypot(px[i] - x, py[i] - y) || 1;
+    if (state[i] !== FLY) { leave(i, x, y, 260); continue; }
+    const k = 320 * Math.exp(-d / 260);
+    vx[i] += ((px[i] - x) / d) * k; vy[i] += ((py[i] - y) / d) * k;
+  }
+}
+
+function step(s, dt) {
+  const { width: w, height: h } = s.grid, { time } = s;
+  calmFor += dt;
+  clock(dt);
+  const late = hour > POURS && hour < DAWN;
+  if (late && inside.length) {
+    // The stream touches down at one end of the name and walks along it.
+    const along = clamp((hour - POURS) / (NIGHT - POURS - 3)), many = (N / (NIGHT - POURS - 4)) * dt * 1.25;
+    for (let k = 0; k < many + Math.random(); k++) {
+      let i = -1; // Of a few birds, the one nearest to the stream goes first.
+      const b = inside[clamp(((along + (Math.random() - .5) * .07) * inside.length) | 0, 0, inside.length - 1)];
+      for (let t = 0, best = 1e9; t < 9; t++) { const j = (Math.random() * N) | 0; if (state[j] !== FLY) continue; const e = Math.abs(px[j] - b[0]) - py[j] * .6; if (e < best) { best = e; i = j; } }
+      if (i >= 0) { state[i] = POUR; bed[i * 2] = b[0]; bed[i * 2 + 1] = b[1]; }
+    }
+  } else if (hour >= DAWN && hour < DAWN + 6) {
+    const edge = inside.length ? mix(inside[0][0], inside[inside.length - 1][0] + 60, (hour - DAWN) / 3.2) : 1e9;
+    for (let i = 0; i < N; i++) if (state[i] === ASLEEP && bed[i * 2] < edge && Math.random() < .09) wake(i);
+  } else if (hour >= DAWN + 6 || hour < POURS) for (let i = 0; i < N; i++) if (state[i] === ASLEEP) wake(i); else if (state[i] === POUR) state[i] = FLY;
+  // When nobody is moving the cursor, a hawk sweeps through every so often.
+  if (hawk.active) {
+    hawk.t += dt / 5.5;
+    const u = hawk.dir > 0 ? hawk.t : 1 - hawk.t;
+    hawk.x = mix(-120, w + 120, u); hawk.y = mix(h * .06, pole.top + 30, Math.sin(clamp(hawk.t) * Math.PI)) + Math.sin(hawk.t * 9) * 12;
+    if (hawk.t >= 1 || s.pointer.active) { hawk.active = false; hawk.next = 11 + Math.random() * 6; hawk.dir *= -1; }
+  } else if (!s.pointer.active && !late && hour < POURS - 7 && (hawk.next -= dt) < 0) { hawk.active = true; hawk.t = 0; }
+  const pointer = s.pointer.active ? s.pointer : hawk;
+  if (pointer.active && pointer.speed > 25) calmFor = Math.min(calmFor, 3);
+
+  // Birds come down a few at a time once things are quiet.
+  const seats = slots.length * (late ? .85 : .62), taken = slots.length - free.length;
+  if (calmFor > 2.5 && taken < seats) for (let k = 0; k < 2; k++) {
+    if (Math.random() > .4 || !free.length) continue;
+    const i = (Math.random() * N) | 0, f = (Math.random() * free.length) | 0, slot = slots[free[f]];
+    if (state[i] !== FLY || (pointer.active && Math.hypot(slot.x - pointer.x, slot.y - pointer.y) < 170)) continue;
+    slotOf[i] = free[f]; slot.bird = i; free[f] = free[free.length - 1]; free.pop();
+    state[i] = LAND;
+  }
+
+  gw = Math.ceil(w / CELL) + 8; gh = Math.ceil(h / CELL) + 8;
+  if (!head || head.length !== gw * gh) { head = new Int32Array(gw * gh); crowd = new Int32Array(gw * gh); }
+  head.fill(-1); crowd.fill(0);
+  const cellOf = (i) => clamp(((py[i] / CELL) | 0) + 4, 0, gh - 1) * gw + clamp(((px[i] / CELL) | 0) + 4, 0, gw - 1);
+  for (let i = 0; i < N; i++) if (state[i] === FLY) { const c = cellOf(i); next[i] = head[c]; head[c] = i; crowd[c]++; }
+
+  // The flock as a whole wanders on a slow loop and flattens into sheets.
+  const cx = w * (.47 + .19 * Math.sin(time * .23)), cy = h * (.2 + .045 * Math.sin(time * .41 + 1)), cz = 90 * Math.sin(time * .3);
+  const spanX = w * (.29 + .07 * Math.sin(time * .19 + 2)), spanY = h * (.12 + .03 * Math.sin(time * .5));
+  const floor = pole.top - 20;
+
+  for (let i = 0; i < N; i++) {
+    if (state[i] === PERCH) {
+      rest[i] -= dt;
+      if (pointer.active && Math.hypot(px[i] - pointer.x, py[i] - pointer.y) < 74) leave(i, pointer.x, pointer.y, 220);
+      else if (rest[i] < 0 && !late) leave(i, px[i], py[i] + 20, 120);
+      continue;
+    }
+    if (state[i] === ASLEEP) continue;
+    if (state[i] === POUR) {
+      // Falling in a long twisting column.
+      const dx = bed[i * 2] - px[i], dy = bed[i * 2 + 1] - py[i], d = Math.hypot(dx, dy) || 1, v = 120 + Math.min(210, d * .42), twist = Math.sin(time * 2.2 + py[i] * .016 + (i % 7) * .1) * Math.min(1, d / 160);
+      vx[i] += ((dx / d) * v * Math.min(1, .35 + 120 / d) * 1.5 + twist * 130 - vx[i]) * .075; vy[i] += ((dy / d) * v - vy[i]) * .075;
+      px[i] += vx[i] * dt; py[i] += vy[i] * dt; pz[i] *= .97;
+      if (d < 9) state[i] = ASLEEP;
+      continue;
+    }
+    let ax = 0, ay = 0, az = 0;
+    if (state[i] === LAND) {
+      const p = slots[slotOf[i]], dx = p.x - px[i], dy = p.y - 5 - py[i], d = Math.hypot(dx, dy) || 1, v = Math.min(230, 26 + d * 1.6);
+      vx[i] += ((dx / d) * v - vx[i]) * .07; vy[i] += ((dy / d) * v - vy[i]) * .07;
+      px[i] += vx[i] * dt; py[i] += vy[i] * dt; pz[i] *= .96;
+      if (d < 5) { state[i] = PERCH; px[i] = p.x; py[i] = p.y - 5; pz[i] = 0; rest[i] = 12 + Math.random() * 60; }
+      if (pointer.active && Math.hypot(px[i] - pointer.x, py[i] - pointer.y) < 90) leave(i, 0, 0, 0);
+      continue;
+    }
+    // Each bird watches a handful of near neighbours, as real starlings do.
+    let n = 0, sx = 0, sy = 0, sz = 0, mx = 0, my = 0, mz = 0;
+    const c = cellOf(i), gx = c % gw, gy = (c / gw) | 0;
+    for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+      const qx = gx + ox, qy = gy + oy;
+      if (qx < 0 || qy < 0 || qx >= gw || qy >= gh) continue;
+      let seen = 0;
+      for (let j = head[qy * gw + qx]; j >= 0 && seen < 3; j = next[j]) {
+        if (j === i) continue;
+        seen++; n++;
+        const dx = px[i] - px[j], dy = py[i] - py[j], dz = pz[i] - pz[j], d2 = dx * dx + dy * dy + dz * dz;
+        sx += px[j]; sy += py[j]; sz += pz[j]; mx += vx[j]; my += vy[j]; mz += vz[j];
+        if (d2 < 620) { const k = 5200 / (d2 + 40); ax += dx * k; ay += dy * k; az += dz * k; }
+      }
+    }
+    if (n) {
+      ax += (mx / n - vx[i]) * 3.1 + (sx / n - px[i]) * 1.1;
+      ay += (my / n - vy[i]) * 3.1 + (sy / n - py[i]) * 1.1;
+      az += (mz / n - vz[i]) * 3.1 + (sz / n - pz[i]) * 1.1;
+    }
+    // Packed birds spill towards emptier air, which opens the flock into sheets.
+    if (gx > 0 && gy > 0 && gx < gw - 1 && gy < gh - 1 && crowd[c] > 9) {
+      ax += clamp(crowd[c - 1] - crowd[c + 1], -30, 30) * 11; ay += clamp(crowd[c - gw] - crowd[c + gw], -30, 30) * 7;
+    }
+    const ex = (px[i] - cx) / spanX, ey = (py[i] - cy) / spanY, ez = (pz[i] - cz) / 130, out = Math.hypot(ex, ey, ez);
+    if (out > .7) { const k = Math.min(3, out - .7) * 250; ax -= (ex / out) * k; ay -= (ey / out) * k; az -= (ez / out) * k; }
+    ax += -ey * 60; ay += Math.sin(px[i] * .009 + time * 1.3) * 110;
+    if (py[i] > floor) ay -= (py[i] - floor) * 16;
+    if (py[i] < 26) ay += (26 - py[i]) * 16;
+    // The cursor is a hawk.
+    if (pointer.active) {
+      const dx = px[i] - pointer.x, dy = py[i] - pointer.y, d = Math.hypot(dx, dy) || 1;
+      if (d < 165) { const k = (1 - d / 165) * 4200; ax += (dx / d) * k; ay += (dy / d) * k; }
+    }
+    vx[i] += ax * dt; vy[i] += ay * dt; vz[i] += az * dt;
+    const v = Math.hypot(vx[i], vy[i], vz[i]) || 1, want = clamp(v, 120, 340), k = 1 + (want / v - 1) * .3;
+    vx[i] *= k; vy[i] *= k; vz[i] *= k;
+    px[i] += vx[i] * dt; py[i] += vy[i] * dt; pz[i] += vz[i] * dt;
+  }
+}
+
+function draw(s) {
+  const g = s.grid;
+  g.clear();
+  g.sky = { stops: SKIES, mix: [light.dusk, light.dawn] };
+  const { W, H, buf } = g;
+  for (let i = 0; i < backdrop.length; i++) if (backdrop[i] > .05) {
+    const a = backdrop[i], j = i * 4;
+    buf[j] = INK[0] * a; buf[j + 1] = INK[1] * a; buf[j + 2] = INK[2] * a; buf[j + 3] = a;
+  }
+  if (hawk.active) { // Broad wings, slow flaps, long tail.
+    const lift = Math.sin(s.time * 5) * 9;
+    for (let k = -34; k <= 34; k += 1.5) {
+      const a = Math.abs(k), y = hawk.y - (a < 16 ? a * .5 : 8 - (a - 16) * .2) - lift * (a / 34) ** 2, deep = 9 * (1 - a / 40);
+      for (let j = 0; j < deep; j += 2) g.put(((hawk.x + k) / g.sx) | 0, ((y + j) / g.sy) | 0, ...INK, 1);
+    }
+    for (let k = 0; k < 20; k += 2) for (const j of [0, 3]) g.put(((hawk.x - hawk.dir * (k - 6)) / g.sx) | 0, ((hawk.y + j) / g.sy) | 0, ...INK, 1);
+  }
+  for (let i = 0; i < N; i++) {
+    if (state[i] === ASLEEP) continue;
+    const x = px[i] / g.sx, y = py[i] / g.sy;
+    if (state[i] === PERCH) {
+      // A small round bird with its tail hanging behind the wire.
+      const X = x | 0, Y = Math.round(y), f = i & 1 ? 1 : -1;
+      for (let j = -1; j < 2; j++) for (let k = 0; k < 2; k++) g.put(X + k * f, Y - j, ...INK, 1);
+      g.put(X + f, Y - 2, ...INK, 1); g.put(X - f, Y, ...INK, .9); g.put(X - f, Y + 1, ...INK, .9); g.put(X - f, Y + 2, ...INK, .7);
+      continue;
+    }
+    const X = Math.floor(x), Y = Math.floor(y), fx = x - X, fy = y - Y, a = state[i] === POUR ? 1 : clamp(.62 + pz[i] * .0022, .28, .95);
+    if (state[i] === POUR) { g.put(X + (i & 1 ? 1 : -1), Y, ...INK, .8); g.put(X, Y - 1, ...INK, .6); }
+    g.put(X, Y, ...INK, a * (1 - fx * .6) * (1 - fy * .6));
+    g.put(X + 1, Y, ...INK, a * fx * .8);
+    g.put(X, Y + 1, ...INK, a * fy * .7);
+  }
+  g.resolve(0);
+  // The first stars, while the sky is dark enough.
+  const dark = clamp(light.dusk * 1.6 - .7) * (1 - light.dawn);
+  if (dark > .02) for (let y = 0; y < g.rows * .42; y++) for (let x = 0; x < g.cols; x++) {
+    const q = hash2(x, y * 7);
+    if (q > .993 && !g.glyph[y * g.cols + x]) g.cell(x, y, q > .998 ? "*" : ".", 255, 240, 222, dark * (1 - y / (g.rows * .42)) * (.45 + .55 * Math.abs(Math.sin(s.time * .7 + q * 900))) * g.quiet[y * g.cols + x]);
+  }
+}
+
+runScene({
+  canvas, step, draw, settle: 22,
+  grid: { family: '"Overpass Mono"', weight: 600, size: 11, cell: [6, 10], fade: 34, hold: 0 },
+  track: () => [px, py, pz, [hawk, ["x", "y"]]],
+  setup(s) {
+    setFlock(Math.round(clamp(innerWidth * innerHeight / 380, 900, 3600)));
+    document.getElementById("clap").addEventListener("click", () => { clap(innerWidth / 2, title.getBoundingClientRect().top); s.refresh(2.5); });
+  },
+  resize: layout,
+  click: (s, x, y) => clap(x, y),
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Departures</title>
+<link rel="stylesheet" href="shared/base.css">
+<style>
+  :root { --land: #17322c; --light: #f3f1d8; --band: clamp(190px, 27vh, 260px); }
+  body { color: var(--light); font: 500 17px/1.5 "Familjen Grotesk", sans-serif; background: linear-gradient(#b9d3cf 0%, #dfe8d3 38%, #f8e3b0 66%, #f5b98f 80%) fixed; }
+  main { position: fixed; inset: auto 0 0 0; height: var(--band); padding: clamp(26px, 5vh, 46px) clamp(20px, 5vw, 80px) 20px; display: grid; grid-template-columns: auto minmax(0, 34rem); justify-content: space-between; gap: 1rem 3rem; }
+  nav { display: grid; grid-template-columns: auto auto; gap: 0 2.2rem; align-content: start; }
+  nav a { font-size: 1.7rem; font-weight: 700; line-height: 1.35; text-decoration: none; }
+  nav a[aria-current], nav a:hover { text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 0.18em; }
+  .panel ul:not(.row) { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: 0.5rem 1.4rem; }
+  .panel li a { font-weight: 700; } .panel .row { display: flex; gap: 1.5rem; }
+  .controls { color: var(--land); font-weight: 600; transition: color 0.8s; }
+  .night .controls { color: var(--light); }
+  @media (max-width: 760px) { :root { --band: 300px; } main { grid-template-columns: 1fr; align-content: start; } body { font-size: 16px; } nav a { font-size: 1.4rem; } }
+</style>
+</head>
+<body>
+<canvas id="scene" aria-hidden="true"></canvas>
+<main><nav aria-label="Main"></nav><section class="panel" aria-live="polite"></section></main>
+<div class="controls"><button type="button" id="send">Send a train</button><button type="button" data-pause>Pause</button></div>
+<script src="shared/content.js"></script>
+<script src="shared/glyphs.js"></script>
+<script src="shared/scene.js"></script>
+<script src="shared/lit.js"></script>
+<script src="shared/site.js"></script>
+<script>
+const canvas = document.getElementById("scene");
+const IDLE = [ME.name, "hello", "look up"]; // What the birds write when nobody asks.
+const HOURS = [
+  { sky: "#b9d3cf 0%, #dfe8d3 38%, #f8e3b0 66%, #f5b98f 80%", ink: "#162c28", far: "#a3b48f", mid: "#6d9077", land: "#17322c", rail: "#c9a45a", day: 1, star: 0, orb: null },
+  { sky: "#86bfdd 0%, #bfe0e6 38%, #eaf1da 66%, #f3e9c0 80%", ink: "#132d38", far: "#8db7a0", mid: "#5a9070", land: "#173528", rail: "#d6b56c", day: 1.08, star: 0, orb: null },
+  { sky: "#5f6197 0%, #c2839a 36%, #f79f72 58%, #ffc772 74%", ink: "#201a33", far: "#94698a", mid: "#64496b", land: "#241d33", rail: "#e0935a", day: .82, star: .1, orb: "#ffe49a", x: .515, y: -.085, r: .062 },
+  { sky: "#0b1533 0%, #1b2d55 36%, #3a567f 60%, #7089a3 78%", ink: "#e4edf7", far: "#3a5075", mid: "#253753", land: "#0c1626", rail: "#8a93a8", day: .55, star: 1, orb: "#f4f3e4", x: .84, y: -.8, r: .036 },
+].map((o) => ({ ...o, ...Object.fromEntries(["ink", "far", "mid", "land", "rail", "orb"].map((k) => [k, o[k] && hex(o[k])])) }));
+let SOFT = 460; // How wide the change of light is, in pixels.
+let now = HOURS[0], next = HOURS[1], front = { x: 0, on: false }, tints;
+let N, px, py, vx, vy, tx, ty, since, order, nextX, nextY, cursor = 0, word = 0;
+let D = {}, train = { x: -1, on: false, wait: 7 };
+
+const site = makeSite({
+  nav: document.querySelector("nav"), panel: document.querySelector(".panel"),
+  onShow: (p, first) => { if (!first) { send(p.id === "about" ? ME.name : p.label); window.scene?.refresh?.(7); } },
+});
+site.start();
+
+/** Points inside a word, sorted left to right, one per bird. */
+function spots(text) {
+  const c = document.createElement("canvas"), { w, sky } = D;
+  const cw = Math.ceil(w / 3), ch = Math.ceil(sky / 3);
+  c.width = cw; c.height = ch;
+  const k = c.getContext("2d", { willReadFrequently: true });
+  k.scale(1 / 3, 1 / 3);
+  k.font = '700 100px "Familjen Grotesk"';
+  const size = Math.min((w * .86 / k.measureText(text).width) * 100, sky * .62);
+  k.font = `700 ${size}px "Familjen Grotesk"`;
+  k.textAlign = "center"; k.textBaseline = "middle";
+  k.fillText(text, w / 2, sky * .47);
+  const d = k.getImageData(0, 0, cw, ch).data, all = [];
+  for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) if (d[(y * cw + x) * 4 + 3] > 120) all.push([x * 3 + Math.random() * 3, y * 3 + Math.random() * 3]);
+  const out = [];
+  for (let i = 0; i < N; i++) out.push(all[(Math.random() * all.length) | 0]);
+  return out.sort((a, b) => a[0] - b[0]);
+}
+
+function send(text) {
+  // Birds and places are both sorted from left to right, so each bird moves to a nearby letter.
+  const to = spots(text);
+  order = [...tx.keys()].sort((a, b) => tx[a] - tx[b]);
+  nextX = to.map((p) => p[0]); nextY = to.map((p) => p[1]);
+  cursor = 0;
+  train.on = true; train.x = -20; train.wait = 12;
+  if (!front.on) { front.on = true; front.x = -20; }
+}
+
+function layout(s) {
+  const { width: w, height: h } = s.grid, band = document.querySelector("main").getBoundingClientRect().height;
+  D = { w, h, sky: h - band, size: clamp(w / 22, 34, 62) };
+  SOFT = Math.min(460, w * .6);
+  if (!N) return;
+  const to = spots(IDLE[word % IDLE.length]);
+  [...tx.keys()].sort((a, b) => tx[a] - tx[b]).forEach((b, i) => { tx[b] = to[i][0]; ty[b] = to[i][1]; });
+  train.on = false; train.x = -20;
+}
+
+function step(s, dt) {
+  const { time, pointer } = s, { w, sky } = D;
+  if (front.on) {
+    front.x += (w / 4.6) * dt;
+    if (front.x > w + SOFT + 20) { // The new hour is here.
+      front.on = false; now = next; next = HOURS[(HOURS.indexOf(now) + 1) % HOURS.length];
+      front.x = -20;
+    }
+    document.body.classList.toggle("night", (front.on && front.x > w * .92 ? next : now).star > 0);
+  }
+  if (train.on) {
+    train.x += (w / 4.6) * dt;
+    // Everything the engine passes takes off and heads for the next word.
+    while (cursor < N && tx[order[cursor]] < train.x) {
+      const b = order[cursor];
+      tx[b] = nextX[cursor]; ty[b] = nextY[cursor]; since[b] = 0;
+      vx[b] += 130 + Math.random() * 170; vy[b] -= 90 + Math.random() * 330;
+      cursor++;
+    }
+    if (train.x > w * 2.3) { train.on = false; train.x = -20; }
+  } else if ((train.wait -= dt) < 0) send(IDLE[++word % IDLE.length]);
+
+  for (let i = 0; i < N; i++) {
+    const t = (since[i] += dt), home = smooth(.45, 2.6, t), loose = 1 - home;
+    const n = noise2(px[i] * .006 + time * .3, py[i] * .006 + 9) * 12.6 + time * .4;
+    // Loose birds ride the wind. Settled birds hover and jostle.
+    const push = 420 * loose + 34, fx = Math.cos(n + i * loose * .002), fy = Math.sin(n);
+    let gx = tx[i], gy = ty[i];
+    if (i % 13 === 0) { // A few never settle: they weave in and out of the word as a ribbon.
+      const a = time * .55 + (i / N) * 1.5, wide = ((i * 37) % 23) - 11;
+      gx = w * .5 + Math.cos(a) * w * .43 + wide * 1.6; gy = sky * .46 + Math.sin(a * 2.3) * sky * .33 + wide * 2.2;
+    } else { // The rest ride a breeze that runs along the letters.
+      const wave = Math.sin(gx * .011 - time * 1.7);
+      gy += wave * 9 + Math.sin(time * 1.9 + i * 2.4) * 3.5; gx += wave * 4 + Math.cos(time * 1.6 + i * 1.3) * 3.5;
+    }
+    let ax = (gx - px[i]) * 15 * home + fx * push - vx[i] * (.9 + 5.4 * home);
+    let ay = (gy - py[i]) * 15 * home + fy * push - vy[i] * (.9 + 5.4 * home);
+    if (home > .9) { ax += Math.sin(time * 5 + i) * 40; ay += Math.cos(time * 4.3 + i * 1.7) * 40; }
+    if (py[i] > sky - 40) ay -= (py[i] - sky + 40) * 20;
+    if (py[i] < 14) ay += (14 - py[i]) * 20;
+    if (pointer.active) {
+      const dx = px[i] - pointer.x, dy = py[i] - pointer.y, d2 = dx * dx + dy * dy;
+      if (d2 < 14400) { const d = Math.sqrt(d2) || 1, k = (1 - d / 120) * 5200; ax += (dx / d) * k; ay += (dy / d) * k; }
+    }
+    vx[i] += ax * dt; vy[i] += ay * dt;
+    px[i] += vx[i] * dt; py[i] += vy[i] * dt;
+  }
+}
+
+function draw(s) {
+  const { grid: g, time } = s, { w, h, sky, size } = D;
+  g.sky = { stops: [now.sky, next.sky], mix: [front.on ? 1 : 0, 0], front: front.x, soft: SOFT };
+  // Every column has its own light, because the next hour arrives from the left.
+  if (tints?.ink.length !== g.cols) tints = Object.fromEntries(["ink", "far", "mid", "land", "rail"].map((k) => [k, Array.from({ length: g.cols }, () => [0, 0, 0])]).concat([["day", new Float32Array(g.cols)], ["k", new Float32Array(g.cols)]]));
+  for (let x = 0; x < g.cols; x++) {
+    const k = (tints.k[x] = front.on ? clamp((front.x - (x + .5) * g.cw) / SOFT) : 0);
+    for (const n of ["ink", "far", "mid", "land", "rail"]) for (let c = 0; c < 3; c++) tints[n][x][c] = mix(now[n][c], next[n][c], k);
+    tints.day[x] = mix(now.day, next.day, k);
+  }
+  g.clear();
+  for (let i = 0; i < N; i++) {
+    const X = px[i] / g.sx | 0, Y = py[i] / g.sy | 0, flap = Math.sin(time * 16 + i) > 0, INK = tints.ink[clamp(X >> 1, 0, g.cols - 1)];
+    g.put(X, Y, ...INK, .95);
+    const f = vx[i] * vx[i] + vy[i] * vy[i] > 3600;
+    if (f) { g.put(X - 1, Y - (flap ? 1 : 0), ...INK, .6); g.put(X + 1, Y - (flap ? 1 : 0), ...INK, .6); }
+    else g.put(X + (i & 1 ? 1 : -1), Y, ...INK, .7);
+  }
+  g.resolve(0);
+  heavens(g, time);
+  land(g, time);
+}
+
+/** Stars, and the sun or moon. Birds always pass in front. */
+function heavens(g, time) {
+  const { cols, cw, ch, glyph, bg } = g, { w, h, sky } = D;
+  if (now.star || (front.on && next.star)) for (let y = 0; y < (sky / ch) * .8; y++) for (let x = 0; x < cols; x++) {
+    const q = hash2(x, y * 7), a = mix(now.star, front.on ? next.star : now.star, tints.k[x]);
+    if (q > 1 - .011 * a && !glyph[y * cols + x]) g.cell(x, y, q > .997 ? "*" : ".", 240, 244, 255, a * (1 - y / ((sky / ch) * .8)) * (.4 + .6 * Math.abs(Math.sin(time * .6 + q * 900))));
+  }
+  for (const [o, side] of [[now, 0], [next, 1]]) {
+    if (!o.orb || (side && !front.on)) continue;
+    const r = h * o.r, X = w * o.x, Y = sky + sky * o.y;
+    for (let y = Math.max(0, ((Y - r) / ch - 1) | 0); y <= (Y + r) / ch + 1; y++) for (let x = Math.max(0, ((X - r) / cw - 1) | 0); x <= Math.min(cols - 1, (X + r) / cw + 1); x++) {
+      const i = y * cols + x, e = clamp((r - Math.hypot((x + .5) * cw - X, (y + .5) * ch - Y)) / 7 + .5) * (side ? tints.k[x] : 1 - tints.k[x]);
+      if (e < .02) continue;
+      bg[i * 4] = o.orb[0]; bg[i * 4 + 1] = o.orb[1]; bg[i * 4 + 2] = o.orb[2]; bg[i * 4 + 3] = 255 * e;
+      if (!glyph[i]) g.cell(x, y, "@O0"[(x * 7 + y * 3) % 3], o.orb[0] * .86, o.orb[1] * .84, o.orb[2] * .8, e);
+      else if (o.star > .5) { g.fg[i * 4] = 40; g.fg[i * 4 + 1] = 52; g.fg[i * 4 + 2] = 84; } // Birds crossing the moon.
+    }
+  }
+}
+
+/* ---------- the country under the birds ---------- */
+const LEAF = [hex("#0f2822"), hex("#2f5a47"), hex("#8fae76")];
+let tops, lit;
+function land(g, time) {
+  const { w, h, sky, size } = D, { W, cols, rows, cw, ch, sx, sy } = g;
+  if (tops?.[0].length !== W) tops = [0, 1, 2].map(() => new Float32Array(W));
+  for (let i = 0; i < W; i++) { const x = (i + .5) * sx; tops[0][i] = sky; tops[1][i] = sky - 4 - h * .075 * noise2(x * .007 + 11, 11); tops[2][i] = sky - 12 - h * (.04 + .1 * (1 - Math.abs(noise2(x * .004 + 3, 3) * 2 - 1))); }
+  paintLand(g, null, null, [
+    { top: tops[0], tones: tints.land, mark(x, y) { const q = hash2(x, y); pen.set(tints.land[x], 24); return q > .9 ? "\"" : q > .8 ? "," : q > .72 ? "." : " "; } },
+    { top: tops[1], tones: tints.mid, mark(x, y) { const q = hash2(x, y); pen.set(tints.mid[x], 24); return q > .62 ? "n" : q > .36 ? "\"" : q > .2 ? "," : " "; } },
+    { top: tops[2], tones: tints.far, mark(x, y, px, py, d) { const q = hash2(x, y); pen.set(tints.far[x], d < h * .03 ? 34 : 18); return q > .7 ? "^" : q > .45 ? "/" : q > .25 ? "\\" : " "; } },
+  ]);
+  // Trees along the line. They lean when the train goes by.
+  lit ||= new Lit(g);
+  lit.begin(); lit.light = [-.2, -.34];
+  for (let i = 0; i < w / 96; i++) {
+    const x = i * 96 + hash2(i, 5) * 64, t = 34 + hash2(i, 9) * 44, gust = train.on ? Math.exp(-(((x - train.x + 80) / 130) ** 2)) : 0, sway = Math.sin(time * 1.1 + i * 2) * 1.6 + gust * 9;
+    lit.limb(x, sky, x + sway * .5, sky - t * .6, 2.6, 2, 0, 1);
+    for (const [a, b, r] of [[-.2, .62, .2], [.18, .66, .21], [0, .88, .2], [-.05, .7, .22]]) lit.ball(x + a * t + sway * b, sky - b * t, r * t, 1, 0);
+  }
+  lit.paint((id, u, v, light, out, x) => {
+    const c = clamp((x / cw) | 0, 0, cols - 1), k = clamp((1.05 - tints.day[c]) * 1.35), m = tints.mid[c];
+    skinTone(LEAF, id ? .1 : noise2(u * 3 + 5, v * 3) > .5 ? .62 : .36, light, out);
+    for (let i = 0; i < 3; i++) out[i] = mix(out[i], m[i] * .72, k); // Trees take the colour of the hour.
+    return light;
+  });
+  lit.over(tints.land[cols >> 1], .7);
+  // Each sample of the train is a part of a carriage; a cell shows their average, so it glides.
+  const deck = sky - 3, car = size * 3.5, high = size, y0 = Math.floor((deck - high) / ch), y1 = Math.ceil(deck / ch), BODY = hex("#1b2f33"), ROOF = hex("#0d1c1d"), BAND = hex("#e0623a"), GLASS = hex("#ffe39a");
+  const partAt = (x, y) => {
+    const back = train.x - x, i = Math.floor(back / car), a = back - i * car, up = (deck - y) / high;
+    if (back < 0 || i > 8 || up < 0 || up > 1) return 0;
+    if (i === 0 && a < size * .9 && up > .34 + .66 * Math.sqrt(a / (size * .9))) return 0;
+    if (a < 4 && i > 0) return up > .12 && up < .7 ? 1 : 0;
+    if (up < .1) return a % (car * .5) < car * .16 && a % (car * .5) > 10 ? 1 : 0;
+    if (up > .9) return 1;
+    if (up > .24 && up < .34) return 3;
+    const p = (a - 12) % 30;
+    return up > .5 && up < .8 && a > 12 && a < car - 12 && p < 22 && !(i === 0 && a < size * .7) ? 4 : 2;
+  };
+  const tone = [null, ROOF, BODY, BAND, GLASS];
+  if (train.on) for (let y = Math.max(0, y0); y < y1; y++) for (let x = Math.max(0, Math.floor((train.x - car * 9) / cw)); x < Math.min(cols, train.x / cw + 1); x++) {
+    let r = 0, gg = 0, b = 0, n = 0, main = 0;
+    for (let k = 0; k < 6; k++) { const id = partAt((x * 2 + (k & 1) + .5) * sx, (y * 3 + (k >> 1) + .5) * sy); if (!id) continue; const c = tone[id]; n++; r += c[0]; gg += c[1]; b += c[2]; if (k < 4 || !main) main = id; }
+    if (!n) continue;
+    const i = y * cols + x, o = i * 4, a = n / 6, B = g.bg[o + 3] / 255, all = a + B * (1 - a), k = a / all;
+    r /= n; gg /= n; b /= n;
+    g.bg[o] = mix(g.bg[o], r, k); g.bg[o + 1] = mix(g.bg[o + 1], gg, k); g.bg[o + 2] = mix(g.bg[o + 2], b, k); g.bg[o + 3] = 255 * all;
+    if (a < .5) continue;
+    const up = main === 4 ? -44 : 34;
+    g.glyph[i] = GlyphGrid.INDEX[main === 4 ? "#" : main === 3 ? "=" : main === 1 ? "-" : (x + y) % 3 ? "=" : ":"];
+    g.fg[o] = r + up; g.fg[o + 1] = gg + up; g.fg[o + 2] = b + up; g.fg[o + 3] = 255;
+  }
+  // The line itself, and lamplight sliding over the grass.
+  const r0 = Math.floor(sky / ch);
+  for (let x = 0; x < cols; x++) {
+    g.cell(x, r0, "=", ...tints.rail[x]);
+    if (train.on) for (let y = r0 + 1; y < Math.min(rows, r0 + 4); y++) { const px = (x + .5) * cw, back = train.x - px, o = (y * cols + x) * 4, k = back > -160 && back < car * 9 ? (back < 0 ? 1 + back / 160 : 1) * (.2 - .05 * (y - r0)) * (1.9 - tints.day[x]) * (.7 + .3 * Math.sin(back * .2)) : 0; for (let c = 0; c < 3; c++) g.bg[o + c] = mix(g.bg[o + c], GLASS[c], clamp(k)); }
+  }
+}
+
+runScene({
+  canvas, step, draw, settle: 6,
+  grid: { family: '"Overpass Mono"', weight: 700, size: 11, cell: [6, 10], fade: 30, hold: 0 },
+  track: () => [px, py, [train, ["x"]], [front, ["x"]]],
+  setup(s) {
+    const n = Math.round(clamp(innerWidth * innerHeight / 270, 1500, 5200));
+    layout(s);
+    N = n;
+    [px, py, vx, vy, tx, ty, since] = Array.from({ length: 7 }, () => new Float32Array(N));
+    spots(IDLE[0]).forEach((p, i) => { tx[i] = p[0]; ty[i] = p[1]; px[i] = D.w * Math.random(); py[i] = D.sky * Math.random() * .8; });
+    document.getElementById("send").addEventListener("click", () => { send(IDLE[++word % IDLE.length]); s.refresh(8); });
+  },
+  resize: layout,
+  click: () => { if (!train.on) send(IDLE[++word % IDLE.length]); },
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Octopus</title>
+<link rel="stylesheet" href="shared/base.css">
+<style>
+  :root { --sea: #0b4a55; --foam: #f3ead9; }
+  body { background: var(--sea); color: var(--foam); font: 400 17px/1.55 "Recursive", sans-serif; font-variation-settings: "MONO" 0, "CASL" 1; }
+  main { position: fixed; inset: 0; padding: clamp(20px, 6vh, 64px) clamp(20px, 6vw, 96px); display: flex; flex-direction: column; justify-content: space-between; pointer-events: none; }
+  main > * { pointer-events: auto; }
+  nav { width: max-content; }
+  nav a { display: block; width: max-content; font-size: clamp(2.1rem, 5.4vw, 4.4rem); line-height: 1.12; font-weight: 800; letter-spacing: -0.03em; text-decoration: none; padding-right: 0.3em; }
+  nav a[aria-current] { text-decoration: underline; text-decoration-thickness: 0.08em; text-underline-offset: 0.12em; }
+  .panel { max-width: 27rem; min-height: 11.5rem; display: flex; flex-direction: column; justify-content: flex-end; }
+  .panel h1 { font-size: 1.35rem; line-height: 1.3; font-weight: 700; margin-bottom: 0.4rem; }
+  .panel li + li { margin-top: 0.7rem; }
+  .panel li a { font-weight: 700; }
+  .panel a:hover { text-decoration-thickness: 3px; }
+  .panel .row { display: flex; gap: 1.5rem; }
+  .panel .row li { margin: 0; }
+  .controls { position: fixed; top: 24px; right: clamp(20px, 3vw, 40px); }
+  .controls button { padding: 6px 0; }
+  .controls button:hover { text-decoration: underline; text-underline-offset: 0.22em; }
+  @media (max-width: 640px) { body { font-size: 16px; } main { padding-bottom: 28px; } }
+</style>
+</head>
+<body>
+<canvas id="scene" aria-hidden="true"></canvas>
+<main>
+  <nav aria-label="Main"></nav>
+  <section class="panel" aria-live="polite"></section>
+</main>
+<div class="controls"><button type="button" data-pause>Pause</button></div>
+
+<script src="shared/content.js"></script>
+<script src="shared/glyphs.js"></script>
+<script src="shared/scene.js"></script>
+<script>
+/* ---------- pages, and the skin the octopus wears on each ---------- */
+const list = (items) => el("ul", {}, ...items.map((p) => el("li", {}, el("a", { href: "#" }, p.name), el("br"), p.note)));
+const PAGES = [
+  { id: "about",   label: "About",   skin: "plain", dark: hex("#8a2440"), base: hex("#e8604c"), pale: hex("#ffc9a3"),
+    body: () => [el("h1", {}, `I'm ${ME.name}.`), el("p", {}, ME.role), el("p", {}, ME.before), el("p", {}, ME.now)] },
+  { id: "work",    label: "Work",    skin: "bands", dark: hex("#4b2a1c"), base: hex("#e9a83c"), pale: hex("#fff0c4"),
+    body: () => [list(ME.projects)] },
+  { id: "writing", label: "Writing", skin: "rings", dark: hex("#2b2f7a"), base: hex("#c9b8ee"), pale: hex("#fbf3ff"),
+    body: () => [list(ME.writing)] },
+  { id: "contact", label: "Contact", skin: "moss",  dark: hex("#1c4a34"), base: hex("#9cc56b"), pale: hex("#f0f7c0"),
+    body: () => [el("h1", {}, "Say hello."), el("ul", { class: "row" }, ...linkList().map((a) => el("li", {}, a)))] },
+];
+const nav = document.querySelector("nav"), panel = document.querySelector(".panel");
+let page = PAGES[0], hovered = null;
+let curious = null, mood = 3; // What it takes an interest in when left alone, and when it next changes its mind.
+for (const p of PAGES) nav.append((p.link = el("a", { href: "#" + p.id }, p.label)));
+function show(id) {
+  page = PAGES.find((p) => p.id === id) || PAGES[0];
+  for (const p of PAGES) p === page ? p.link.setAttribute("aria-current", "page") : p.link.removeAttribute("aria-current");
+  panel.replaceChildren(...page.body());
+}
+show(location.hash.slice(1));
+
+/* ---------- body ---------- */
+const canvas = document.getElementById("scene");
+const ARMS = 8, NODES = 26;
+const oct = { x: 0, y: 0, vx: 0, vy: 0, tilt: 0, size: 100, squeeze: 0, pale: 0, blink: 0, home: 0, look: [0, 0] };
+const skin = { dark: [...page.dark], base: [...page.base], pale: [...page.pale], from: page.skin, to: page.skin, t: 1 };
+let arms = [], ink = [], homes = [], depth, silt = [];
+
+function placeHomes(g) {
+  const w = g.width, h = g.height, small = w < 760;
+  oct.size = small ? Math.min(w * .17, h * .085) : Math.min(w * .088, h * .15);
+  homes = small ? [[.6, .5], [.42, .54], [.66, .44]] : [[.69, .4], [.74, .52], [.6, .36]];
+  homes = homes.map(([x, y]) => ({ x: x * w, y: y * h }));
+}
+function build(g) {
+  placeHomes(g);
+  oct.x = homes[0].x; oct.y = homes[0].y;
+  const seg = (oct.size * 3.5) / NODES;
+  arms = Array.from({ length: ARMS }, (_, i) => {
+    const spread = (i - (ARMS - 1) / 2) / ((ARMS - 1) / 2); // -1 far left to 1 far right
+    const base = Math.PI / 2 - spread * 1.45;
+    const a = { i, spread, base, seg: seg * (1 + .12 * Math.sin(i * 9)), phase: i * 1.7, x: [], y: [], ox: [], oy: [], reach: 0, tx: 0, ty: 0, front: i % 2 };
+    for (let k = 0; k < NODES; k++) {
+      a.x.push(oct.x + Math.cos(base) * k * seg); a.y.push(oct.y + Math.sin(base) * k * seg);
+      a.ox.push(a.x[k]); a.oy.push(a.y[k]);
+    }
+    return a;
+  });
+  silt = Array.from({ length: Math.round((g.width * g.height) / 16000) }, () => ({ x: Math.random() * g.width, y: Math.random() * g.height, s: .3 + Math.random() }));
+}
+
+/** Where an arm would like each joint to be when it has nothing to do. */
+function restAngle(a, k, time) {
+  const s = k / NODES;
+  return a.base - a.spread * s * 1.1 * Math.sin(time * .3 + a.phase * .6 + 1) +
+    Math.sin(s * 5.2 - time * 1.25 + a.phase) * (.28 + s * 1.05) + (a.spread < 0 ? 1 : -1) * s * s * (1.5 + Math.sin(time * .4 + a.phase));
+}
+
+function step(s, dt) {
+  const { grid: g, pointer, time } = s;
+  // Left alone, it goes exploring: it feels for a menu link, swims off, or just drifts.
+  mood -= dt;
+  if (hovered || pointer.active) { curious = null; mood = 2.5; }
+  else if (mood < 0) {
+    if (!curious && Math.random() < .7) { curious = PAGES[(Math.random() * PAGES.length) | 0]; mood = 4.5; }
+    else { if (!curious) oct.home++; curious = null; mood = 2.5 + Math.random() * 2.5; }
+  }
+  const target = hovered || curious;
+  const home = { x: homes[oct.home % homes.length].x + Math.sin(time * .31) * oct.size * .5, y: homes[oct.home % homes.length].y };
+  const bob = Math.sin(time * .9) * oct.size * .12 + Math.sin(time * .37 + 2) * oct.size * .3;
+  oct.vx += ((home.x - oct.x) * 1.1 - oct.vx * 1.7) * dt;
+  oct.vy += ((home.y + bob - oct.y) * 1.1 - oct.vy * 1.7) * dt;
+  oct.x += oct.vx * dt; oct.y += oct.vy * dt;
+  oct.tilt += (clamp(oct.vx / 420, -.5, .5) + Math.sin(time * .5) * .09 - oct.tilt) * .05;
+  oct.squeeze *= .95; oct.pale *= .982;
+  if (Math.random() < .003) oct.blink = 1;
+  oct.blink = Math.max(0, oct.blink - dt * 5);
+
+  // Skin fades to the page you are on, or the one you are pointing at.
+  const want = target || page;
+  if (want.skin !== skin.to) { skin.from = skin.t > .5 ? skin.to : skin.from; skin.to = want.skin; skin.t = 0; }
+  skin.t = Math.min(1, skin.t + dt * .9);
+  for (const k of ["dark", "base", "pale"]) skin[k] = mixRgb(skin[k], want[k], .035);
+
+  // Choose what to reach for: a hovered link first, then the cursor.
+  let goals = [];
+  if (target) {
+    const o = canvas.getBoundingClientRect(), b = target.link.getBoundingClientRect();
+    goals.push({ x: b.right - o.left + 4, y: b.top - o.top + b.height * .62, wrap: true });
+  }
+  if (pointer.active && !target) goals.push({ x: pointer.x, y: pointer.y });
+  oct.look = goals[0] ? [goals[0].x, goals[0].y] : [oct.x + Math.sin(time * .4) * 300, oct.y + 120 + Math.sin(time * .27) * 100];
+  for (const a of arms) a.goal = null;
+  if (goals.length) {
+    const t = goals[0], ang = Math.atan2(t.y - oct.y, t.x - oct.x);
+    const near = [...arms].sort((p, q) => turn(p.base, ang) - turn(q.base, ang));
+    near.slice(0, target ? 1 : 2).forEach((a, n) => (a.goal = { ...t, off: n ? 34 : 0 }));
+  }
+
+  for (const a of arms) {
+    a.reach += ((a.goal ? 1 : 0) - a.reach) * .035;
+    if (a.goal) { a.tx = a.goal.x; a.ty = a.goal.y + a.goal.off; }
+    const len = a.seg * (NODES - 1), dist = Math.hypot(a.tx - oct.x, a.ty - oct.y);
+    const stretch = 1 + a.reach * clamp(dist / len - .92, 0, .9); // Arms are all muscle: they stretch.
+    const c = Math.cos(oct.tilt), sn = Math.sin(oct.tilt);
+    const rx = Math.sin(a.spread * 1.35) * oct.size * .5, ry = oct.size * (.34 + .2 * Math.cos(a.spread * 1.35));
+    a.x[0] = oct.x + rx * c - ry * sn; a.y[0] = oct.y + rx * sn + ry * c;
+    let gx = a.x[0], gy = a.y[0];
+    for (let k = 1; k < NODES; k++) {
+      const ang = restAngle(a, k, time) + oct.tilt, u = k / (NODES - 1);
+      gx += Math.cos(ang) * a.seg; gy += Math.sin(ang) * a.seg;
+      const nx = a.x[k] + (a.x[k] - a.ox[k]) * .93, ny = a.y[k] + (a.y[k] - a.oy[k]) * .93;
+      a.ox[k] = a.x[k]; a.oy[k] = a.y[k];
+      const hold = .035 * (1 - a.reach * .96);
+      a.x[k] = nx + (gx - nx) * hold; a.y[k] = ny + (gy - ny) * hold;
+      if (a.reach > .02) {
+        // Pull the outer half to the target; the last joints curl around it.
+        const curl = clamp((u - .84) / .16), r = curl * 17, w = curl * 4.6 + time * .8;
+        const pull = a.reach * smooth(.35, .84, u) * .11;
+        a.x[k] += (a.tx + Math.cos(w) * r - a.x[k]) * (u >= .84 ? pull * 1.6 : pull * .35);
+        a.y[k] += (a.ty + Math.sin(w) * r - a.y[k]) * (u >= .84 ? pull * 1.6 : pull * .35);
+      }
+    }
+    for (let it = 0; it < 6; it++) for (let k = 1; k < NODES; k++) {
+      const dx = a.x[k] - a.x[k - 1], dy = a.y[k] - a.y[k - 1], d = Math.hypot(dx, dy) || 1, e = (d - a.seg * stretch) / d;
+      const m = k === 1 ? 1 : .5;
+      a.x[k] -= dx * e * m; a.y[k] -= dy * e * m;
+      if (k > 1) { a.x[k - 1] += dx * e * .5; a.y[k - 1] += dy * e * .5; }
+    }
+  }
+  for (const p of ink) {
+    p.age += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= .96; p.vy = p.vy * .96 - 4 * dt;
+    p.r += (p.max - p.r) * .03;
+  }
+  ink = ink.filter((p) => p.age < p.life);
+  for (const p of silt) { p.x += Math.sin(time * .2 + p.s * 9) * 8 * dt; p.y += p.s * 7 * dt; if (p.y > g.height) p.y = 0; }
+}
+const turn = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+
+function squirt() {
+  // Ink, a flash of white, and off to another spot, mantle first.
+  const x = oct.x, y = oct.y + oct.size * .4;
+  for (let i = 0; i < 46; i++) {
+    const a = Math.random() * 6.28, v = Math.random() * 170;
+    ink.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v * .8, r: 8, max: oct.size * (.22 + Math.random() * .42), age: 0, life: 3 + Math.random() * 2.6 });
+  }
+  oct.home++;
+  const to = homes[oct.home % homes.length], d = Math.hypot(to.x - x, to.y - y) || 1;
+  oct.vx += ((to.x - x) / d) * 460; oct.vy += ((to.y - y) / d) * 460 - 120;
+  oct.squeeze = 1; oct.pale = 1;
+}
+
+/* ---------- skin ---------- */
+/** 0 is dark, .5 is base, 1 is pale. s runs along the arm, t across it. */
+function mark(kind, s, t, id) {
+  if (kind === "bands") return Math.sin(s * 44 + Math.sin(t * 3) * .5) > .1 ? .5 : .06;
+  if (kind === "rings") {
+    const u = s * (id === 9 ? 13 : 15), v = id === 9 ? t * 1.4 - Math.round(t * 1.4) : t * .85 - .1, d = Math.hypot((u - Math.floor(u) - .5) * 1.5, v);
+    return d < .2 ? .02 : d < .42 ? .98 : .5;
+  }
+  if (kind === "moss") { const n = noise2(s * 26 + id * 9, t * 2.6 + id); return n > .62 ? .95 : n < .38 ? .08 : .5; }
+  const n = noise2(s * 34 + id * 5, t * 3 + id * 3);
+  return n > .74 ? .82 : n < .22 ? .24 : .5;
+}
+function colour(m, light, out) {
+  const { dark, base, pale } = skin, w = oct.pale * .8;
+  for (let i = 0; i < 3; i++) {
+    let c = m < .5 ? mix(dark[i], base[i], m * 2) : mix(base[i], pale[i], m * 2 - 1);
+    c = mix(c, 250, w);
+    out[i] = light > .62 ? mix(c, pale[i], (light - .62) * 1.1) : c * mix(.36, 1, light / .62);
+  }
+  return out;
+}
+
+/** Round, lit blob with a depth test, so arms can pass in front of each other. */
+const rgb = [0, 0, 0];
+function ball(g, x, y, r, z, s, id, nx, ny) {
+  const { sx, sy, W, H } = g, x0 = Math.max(0, Math.floor((x - r) / sx)), x1 = Math.min(W - 1, Math.ceil((x + r) / sx));
+  for (let j = Math.max(0, Math.floor((y - r) / sy)); j <= Math.min(H - 1, Math.ceil((y + r) / sy)); j++) for (let i = x0; i <= x1; i++) {
+    const dx = ((i + .5) * sx - x) / r, dy = ((j + .5) * sy - y) / r, d2 = dx * dx + dy * dy;
+    if (d2 > 1) continue;
+    const h = Math.sqrt(1 - d2), top = z + h * r, q = j * W + i;
+    if (top <= depth[q]) continue;
+    depth[q] = top;
+    let t = dx * nx + dy * ny; // across the arm
+    if (id === 9) { // The head is one surface, so its pattern comes from position, not from each ball.
+      const lx = (i + .5) * sx - oct.x, ly = (j + .5) * sy - oct.y;
+      t = ((lx * nx + ly * ny) / oct.size) * 1.5; s = 2 + ((ly * nx - lx * ny) / oct.size) * .2;
+    }
+    lum[q] = clamp(.34 + h * .42 - dx * .24 - dy * .34);
+    surf[q * 3] = s; surf[q * 3 + 1] = t; surf[q * 3 + 2] = id;
+  }
+}
+/** Colour whatever ended up in front, once per sample. */
+function paintSkin(g) {
+  for (let j = 0, q = 0; j < g.H; j++) for (let i = 0; i < g.W; i++, q++) {
+    if (depth[q] < -1e5) continue;
+    const s = surf[q * 3], t = surf[q * 3 + 1], id = surf[q * 3 + 2], light = lum[q];
+    colour(mark(skin.t >= 1 || hash2(i, j) < skin.t ? skin.to : skin.from, s, t, id), light, rgb);
+    // Suckers run down the inner edge of each arm.
+    const beat = s * 24, bx = (beat - Math.floor(beat) - .5) * 1.1, by = (t - .62) * 1.9, near = Math.sqrt(bx * bx + by * by);
+    if (id < 8 && s > .1 && near < .42) colour(near < .16 ? .1 : 1, .8, rgb);
+    const k = q * 4;
+    g.buf[k] = rgb[0]; g.buf[k + 1] = rgb[1]; g.buf[k + 2] = rgb[2]; g.buf[k + 3] = 1;
+    lum[q] = .4 + light * .6;
+  }
+}
+let surf;
+let lum;
+
+function draw(s) {
+  const { grid: g, time } = s;
+  g.clear();
+  const n = g.W * g.H;
+  if (!depth || depth.length !== n) { depth = new Float32Array(n); lum = new Float32Array(n); surf = new Float32Array(n * 3); }
+  depth.fill(-1e6); lum.fill(0);
+  const R = oct.size;
+
+  for (const a of arms) {
+    const z = a.front ? 20 : -R * .5 - Math.abs(a.spread) * 10;
+    for (let k = 0; k < NODES - 1; k++) for (let f = 0; f < 1; f += 1 / 3) {
+      const u = (k + f) / (NODES - 1), x = mix(a.x[k], a.x[k + 1], f), y = mix(a.y[k], a.y[k + 1], f);
+      const dx = a.x[k + 1] - a.x[k], dy = a.y[k + 1] - a.y[k], d = Math.hypot(dx, dy) || 1, side = a.spread < 0 ? 1 : -1;
+      ball(g, x, y, R * (.235 * (1 - u) ** 1.05 + .035), z - u * 14, u, a.i, (-dy / d) * side, (dx / d) * side);
+    }
+  }
+  // Head and mantle: a chain of balls from between the arms up to the crown.
+  const c = Math.cos(oct.tilt), sn = Math.sin(oct.tilt), breathe = 1 + .035 * Math.sin(time * 1.6);
+  const spot = (lx, ly) => [oct.x + lx * c - ly * sn, oct.y + lx * sn + ly * c];
+  for (let k = 0; k <= 15; k++) {
+    const t = k / 15, ly = mix(.42, -1.5, t) * R * (1 + oct.squeeze * .2);
+    const r = R * (t < .34 ? mix(.56, .5, smooth(0, .34, t)) : .5 + .36 * Math.sin(((t - .34) / .66) * Math.PI * .8)) * breathe * (1 - oct.squeeze * .22);
+    const [x, y] = spot(Math.sin(t * 2.4) * R * .1, ly);
+    ball(g, x, y, r, 30, .15 + t * .3, 9, c, sn);
+  }
+  paintSkin(g);
+  // Eyes, with the level slot pupil an octopus has.
+  for (const e of [-1, 1]) {
+    const [x, y] = spot(e * R * .43, -.02 * R), r = R * .235;
+    const lx = oct.look[0] - x, ly = oct.look[1] - y, ld = Math.hypot(lx, ly) || 1;
+    const qx = (lx / ld) * r * .3, qy = (ly / ld) * r * .26;
+    for (let j = Math.floor((y - r) / g.sy); j <= (y + r) / g.sy; j++) for (let i = Math.floor((x - r) / g.sx); i <= (x + r) / g.sx; i++) {
+      const dx = (i + .5) * g.sx - x, dy = (j + .5) * g.sy - y, d = Math.hypot(dx, dy) / r;
+      if (d > 1 || i < 0 || j < 0 || i >= g.W || j >= g.H) continue;
+      const lid = dy / r < -.72 + oct.blink * 1.8;
+      if (lid) colour(.3, .7, rgb);
+      else if (d > .84) colour(0, .4, rgb);
+      else if (Math.abs(dx - qx) < r * .44 && Math.abs(dy - qy) < r * .17) rgb.splice(0, 3, 14, 20, 28);
+      else rgb.splice(0, 3, 252, 240, 205);
+      g.put(i, j, rgb[0], rgb[1], rgb[2], 1);
+      lum[j * g.W + i] = d > .84 || lid ? .7 : rgb[0] < 20 ? .9 : 1;
+    }
+  }
+  // Brighter skin gets denser letters.
+  for (let q = 0; q < n; q++) if (lum[q]) {
+    const j = q * 4, k = lum[q];
+    g.buf[j] *= k; g.buf[j + 1] *= k; g.buf[j + 2] *= k; g.buf[j + 3] *= k;
+  }
+  for (const p of ink) {
+    const fade = 1 - p.age / p.life;
+    for (let j = Math.floor((p.y - p.r) / g.sy); j <= (p.y + p.r) / g.sy; j++) for (let i = Math.floor((p.x - p.r) / g.sx); i <= (p.x + p.r) / g.sx; i++) {
+      const d = Math.hypot((i + .5) * g.sx - p.x, (j + .5) * g.sy - p.y) / p.r;
+      if (d < 1) g.put(i, j, 5, 24, 34, clamp((1 - d * d) * fade * (.35 + noise2(i * .14, j * .14 + p.r) * .8)));
+    }
+  }
+  g.resolve(.6);
+  for (const p of silt) {
+    const x = (p.x / g.cw) | 0, y = (p.y / g.ch) | 0, i = y * g.cols + x;
+    if (!g.glyph[i]) g.cell(x, y, p.s > .9 ? "o" : ".", 130, 190, 190, .5);
+  }
+}
+
+runScene({
+  canvas, step, draw, settle: 5,
+  grid: { family: '"Overpass Mono"', weight: 700, size: 11, cell: [6, 10], set: " .`',-_:;\"~^!|/\\()[]<>+=*?coeszxvOQ0S8%&$@#", soft: true, fade: 15, hold: .09 },
+  track: () => [[oct, ["x", "y", "tilt"]], ...arms.flatMap((a) => [a.x, a.y]), ...ink.map((p) => [p, ["x", "y", "r", "age"]])],
+  setup(s) {
+    build(s.grid);
+    for (const p of PAGES) {
+      const on = () => { hovered = p; s.refresh(2); }, off = () => { if (hovered === p) { hovered = null; s.refresh(2); } };
+      p.link.addEventListener("pointerenter", (e) => e.pointerType !== "touch" && on());
+      p.link.addEventListener("pointerleave", off);
+      p.link.addEventListener("focus", () => p.link.matches(":focus-visible") && on());
+      p.link.addEventListener("blur", off);
+    }
+    addEventListener("hashchange", () => {
+      if (!PAGES.some((p) => "#" + p.id === location.hash)) return;
+      show(location.hash.slice(1));
+      oct.squeeze = .5;
+      requestAnimationFrame(() => s.grid.setQuiet(boxesOf(canvas, ".panel > *"), .1, 60));
+      s.refresh(2);
+    });
+  },
+  resize(s) {
+    // Carry the whole animal along when the window changes size.
+    const old = homes[oct.home % homes.length];
+    placeHomes(s.grid);
+    const to = homes[oct.home % homes.length], mx = to.x - old.x, my = to.y - old.y;
+    oct.x += mx; oct.y += my;
+    for (const a of arms) for (const k of a.x.keys()) { a.x[k] += mx; a.ox[k] += mx; a.y[k] += my; a.oy[k] += my; }
+    for (const a of arms) a.seg = ((oct.size * 3.5) / NODES) * (1 + .12 * Math.sin(a.i * 9));
+    s.grid.setQuiet(boxesOf(canvas, ".panel > *"), .1, 60);
+  },
+  click: squirt,
+});
+</script>
+</body>
+</html>

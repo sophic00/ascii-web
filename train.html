@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Night train</title>
+<link rel="stylesheet" href="shared/base.css">
+<style>
+  :root { --sill: 92px; --cab: #221f26; --brass: #e4b863; --plate: #f4f1e8; --edge: clamp(20px, 6vw, 96px); }
+  body { background: #17152e; color: #fff; font: 400 17px/1.5 "Overpass", sans-serif; }
+  #scene { height: calc(100% - var(--sill)); }
+
+  .stop { position: fixed; left: var(--edge); will-change: transform; }
+  #home { top: clamp(64px, 13vh, 130px); max-width: 36rem; }
+  #home h1 { font-size: clamp(3rem, 8vw, 6.5rem); line-height: 0.95; font-weight: 800; letter-spacing: -0.03em; margin-bottom: 1.2rem; }
+  #home p { font-size: 1.15rem; }
+
+  /* Other pages are station signs standing on a platform. */
+  .sign { bottom: calc(var(--sill) + (100vh - var(--sill)) * 0.2); width: min(33rem, calc(100vw - 2 * var(--edge))); background: var(--plate); color: #1b2440; border: 6px solid var(--line); }
+  .sign::before, .sign::after { content: ""; position: absolute; top: calc(100% + 6px); width: 12px; height: calc((100vh - var(--sill)) * 0.06); background: #1b2440; }
+  .sign::before { left: 12%; } .sign::after { right: 12%; }
+  .sign h1 { background: var(--line); color: #fff; font-size: clamp(2rem, 5vw, 3rem); line-height: 1; font-weight: 800; padding: 0.42em 24px 0.28em; }
+  .sign li { display: grid; grid-template-columns: 1fr auto; gap: 0 1rem; padding: 13px 24px 10px; }
+  .sign li + li { border-top: 1px solid #c8c6bd; }
+  .sign li a { font-weight: 700; font-size: 1.1rem; }
+  .sign li a:hover { text-decoration-thickness: 3px; }
+  .sign li p { grid-column: 1 / -1; color: #4a5068; }
+  .sign time { font-family: "Overpass Mono", monospace; color: #4a5068; }
+
+  /* The window sill carries the route map, which is also the menu. */
+  .route { position: fixed; inset: auto 0 0 0; height: var(--sill); background: var(--cab); padding: 0 var(--edge); display: flex; align-items: center; }
+  .route ol { position: relative; list-style: none; margin: 0; padding: 0; width: 100%; max-width: 46rem; display: flex; justify-content: space-between; }
+  .route ol::before { content: ""; position: absolute; left: 7px; right: 7px; top: 8px; height: 4px; background: #6d6673; }
+  .route a { display: block; position: relative; padding-top: 26px; text-decoration: none; font-weight: 600; color: #cfc9d2; }
+  .route a::before { content: ""; position: absolute; left: 0; top: 1px; width: 18px; height: 18px; border: 4px solid #cfc9d2; background: var(--cab); border-radius: 50%; }
+  .route li:not(.train) { width: 18px; white-space: nowrap; }
+  .route li:nth-last-child(2) a { width: max-content; transform: translateX(calc(18px - 100%)); } .route li:nth-last-child(2) a::before { left: auto; right: 0; }
+  .route a:hover, .route a[aria-current] { color: #fff; }
+  .route a:hover::before, .route a[aria-current]::before { border-color: var(--brass); }
+  .train { position: absolute; top: 4px; left: 0; width: 34px; height: 12px; margin-left: -8px; background: var(--brass); border-radius: 2px 6px 6px 2px; }
+  .controls { position: fixed; top: 24px; right: clamp(20px, 3vw, 40px); }
+  .controls button { padding: 6px 10px; background: var(--cab); }
+  .controls button:hover { text-decoration: underline; text-underline-offset: 0.22em; }
+  @media (max-width: 640px) { body { font-size: 16px; } .route a { font-size: 15px; } }
+</style>
+</head>
+<body>
+<canvas id="scene" aria-hidden="true"></canvas>
+<main aria-live="polite"></main>
+<nav class="route" aria-label="Main"><ol></ol></nav>
+<div class="controls"><button type="button" data-pause>Pause</button></div>
+
+<script src="shared/content.js"></script>
+<script src="shared/glyphs.js"></script>
+<script src="shared/scene.js"></script>
+<script>
+/* ---------- stops ---------- */
+const rows = (items) => el("ul", {}, ...items.map((p) => el("li", {}, el("a", { href: "#" }, p.name), el("time", {}, p.year), el("p", {}, p.note))));
+const sign = (id, title, line, body) => el("section", { class: "stop sign", id: id + "-stop", style: `--line:${line}` }, el("h1", {}, title), body);
+const home = el("section", { class: "stop", id: "home" }, el("h1", {}, ME.name), el("p", {}, ME.role), el("p", {}, ME.before), el("p", {}, ME.now));
+const look = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === "string" ? hex(v) : v]));
+// Each stop has its own hour of the day and its own country outside.
+const STOPS = [
+  { id: "home", label: "Home", node: home,
+    look: look({ top: "#262a5c", low: "#f2905f", far: "#6d4b7c", mid: "#472f60", near: "#2c2048", ground: "#211a3a", glow: "#ffd9a0", disc: "#ffe6a8", star: .35, city: 0, peak: .45, sea: 0, snow: 0, orb: .78 }) },
+  { id: "work", label: "Work", node: sign("work", "Work", "#b8322a", rows(ME.projects)),
+    look: look({ top: "#060a1e", low: "#263a72", far: "#1a2750", mid: "#121c3e", near: "#0b1229", ground: "#0d1226", glow: "#ffd27a", disc: "#dfe6f7", star: 1, city: 1, peak: .1, sea: 0, snow: 0, orb: .3 }) },
+  { id: "writing", label: "Writing", node: sign("writing", "Writing", "#2d5b8c", rows(ME.writing)),
+    look: look({ top: "#7f9cc0", low: "#f4d3cf", far: "#e6ecf4", mid: "#9db2cb", near: "#4b6382", ground: "#e4ebf3", glow: "#ffffff", disc: "#ffffff", star: 0, city: 0, peak: 1, sea: 0, snow: 1, orb: 1.3 }) },
+  { id: "contact", label: "Contact", node: sign("contact", "Contact", "#1f6f5c", el("ul", {}, ...linkList().map((a) => el("li", {}, a)))),
+    look: look({ top: "#4f9fd0", low: "#e2f1ea", far: "#8cc0d0", mid: "#2f7f9f", near: "#2b6a55", ground: "#d8c48d", glow: "#fffbe0", disc: "#fffbe0", star: 0, city: 0, peak: .2, sea: 1, snow: 0, orb: .42 }) },
+];
+const track = document.querySelector(".route ol");
+for (const s of STOPS) {
+  document.querySelector("main").append(s.node);
+  s.link = el("a", { href: "#" + s.id }, s.label);
+  track.append(el("li", {}, s.link));
+}
+const marker = el("li", { class: "train", "aria-hidden": "true" });
+track.append(marker);
+
+/* ---------- the journey ---------- */
+const canvas = document.getElementById("scene");
+const CRUISE = 130, LEG = 5600, SECONDS = 5.4;
+let wild = 1, last = 0, pos = 0, speed = CRUISE, here = STOPS[0], trip = null, queued = null, now = STOPS[0].look;
+
+function go(stop, instant) {
+  if (trip) {
+    // Still pulling away: change where we are heading. Otherwise go there next.
+    if (trip.t < .45 && stop !== trip.from) trip.to = stop; else queued = stop;
+    mark(stop);
+    return;
+  }
+  if (stop === here) return;
+  mark(stop);
+  trip = { from: here, to: stop, t: 0, start: pos, v0: speed, look: now };
+  if (instant) { trip.t = 1; pos = trip.start + LEG; arrive(); }
+}
+function mark(stop) { for (const s of STOPS) s === stop ? s.link.setAttribute("aria-current", "page") : s.link.removeAttribute("aria-current"); }
+function arrive() {
+  here = trip.to; now = here.look; trip = null; speed = here.id === "home" ? CRUISE : 0;
+  if (queued && queued !== here) { const q = queued; queued = null; go(q); } else queued = null;
+}
+function step(s, dt) {
+  wild += ((!trip && here.id === "home" ? 1 : 0) - wild) * .05; // Fields and rivers are for the open country.
+  last = pos;
+  if (trip) {
+    const k = trip, T = SECONDS, before = pos;
+    k.t = Math.min(1, k.t + dt / T);
+    const t = k.t, t2 = t * t, t3 = t2 * t, v1 = k.to.id === "home" ? CRUISE : 0;
+    // Smooth curve from the current speed to a stop exactly at the platform.
+    pos = k.start + (t3 - 2 * t2 + t) * k.v0 * T + (3 * t2 - 2 * t3) * LEG + (t3 - t2) * v1 * T;
+    speed = (pos - before) / dt;
+    if (t >= 1) arrive();
+  } else pos += speed * dt;
+}
+
+function blend() {
+  if (!trip) return here.look;
+  const t = smooth(.12, .88, trip.t), a = trip.look, b = trip.to.look, out = {};
+  for (const k in a) out[k] = Array.isArray(a[k]) ? mixRgb(a[k], b[k], t) : mix(a[k], b[k], t);
+  return out;
+}
+/** Where a stop is on screen, in pixels from its resting place. Null when out of sight. */
+function offsetOf(stop, w) {
+  let d = null;
+  if (!trip) d = stop === here ? 0 : null;
+  else if (stop === trip.from) d = trip.start - pos;
+  if (trip && stop === trip.to) { const e = trip.start + LEG - pos; if (stop !== trip.from || e < LEG / 2) d = e; }
+  return d !== null && Math.abs(d) < w * 1.7 ? d : null;
+}
+
+/* ---------- outside the window ---------- */
+let cols, sky3, skyFor = null, skyKey = "";
+const lighter = (c, k) => [Math.min(255, c[0] + k), Math.min(255, c[1] + k), Math.min(255, c[2] + k)];
+
+function draw(s) {
+  const exactPos = pos;
+  pos = mix(last, pos, s.alpha); // In-between position, for screens faster than 60 Hz.
+  const { grid: g, time } = s, L = (now = blend());
+  const { W, cols: C, rows: R, cw, ch, sx, sy, width: w, height: h } = g;
+  if (!cols || cols.far.length !== W) cols = { far: new Float32Array(W), mid: new Float32Array(W), city: new Float32Array(W), near: new Float32Array(W), house: new Float32Array(W), foot: new Float32Array(W) };
+  const line = h * .64, bank = h * .76, deck = h * .86;
+
+  // Skyline heights for every half character across the window.
+  for (let i = 0; i < W; i++) {
+    const x = (i + .5) * sx, f = x + pos * .03, m = x + pos * .1, c = x + pos * .2, n = x + pos * .5;
+    const ridge = 1 - Math.abs(noise2(f * .0045, 3) * 2 - 1), rough = 1 - Math.abs(noise2(f * .019, 8) * 2 - 1);
+    cols.far[i] = line - h * (.03 + L.peak * (.3 * ridge * ridge + .07 * rough) + .05 * noise2(f * .006, 1)) * (1 - L.sea * .55);
+    cols.mid[i] = line - h * (.015 + .1 * noise2(m * .005, 21) + .02 * noise2(m * .03, 5)) * (1 - L.sea) + L.sea * 4;
+    const b = Math.floor(c / 54), tall = hash2(b, 77), gap = c - b * 54 > 54 - 8 * hash2(b, 5);
+    cols.city[i] = gap || L.city < .02 ? h * 2 : line + 14 - h * L.city * (.06 + .34 * tall * tall + .06 * hash2(b, 9));
+    // A row of firs and hedges close to the line.
+    const p = n / 34, q = Math.floor(p), fir = hash2(q, 31) > .45 + L.city * .4 + L.sea * .35 ? (.5 + .5 * hash2(q, 4)) * (1 - Math.abs(p - q - .5) * 2) : 0;
+    cols.near[i] = bank - h * (.012 + .03 * noise2(n * .011, 2) + .12 * fir);
+  }
+  // Farmhouses beyond the hedge. Someone is home.
+  const village = smooth(.35, .95, (1 - L.city) * (1 - L.sea)), HX = .32, SLOT = 620;
+  for (let i = 0; i < W; i++) {
+    cols.house[i] = h * 2;
+    if (village < .02) continue;
+    const X = (i + .5) * sx + pos * HX, n = Math.floor(X / SLOT), u = X - n * SLOT - 60 - 300 * hash2(n, 14), wide = 104 + 50 * hash2(n, 15);
+    if (hash2(n, 13) < .42 || u < 0 || u > wide) continue;
+    cols.foot[i] = bank; // Walls, a pitched roof, and a chimney.
+    cols.house[i] = bank - h * (.075 + .04 * Math.max(0, 1 - Math.abs(u / wide - .5) * 2) + (u > wide * .72 && u < wide * .72 + 12 ? .018 : 0)) * village;
+  }
+  /** The land from the window: X is where on the ground, in a field, and near things pass faster. */
+  const deep = (y) => .62 + 2.1 * clamp((y - bank) / (h - bank)), fieldOf = (X) => { const n = Math.floor(X / 1500); return n < 1 ? 0 : hash2(n, 71) < .3 ? 3 : hash2(n, 71) < .7 ? 1 : 2; };
+  const landAt = (x, y) => { const p = deep(y); return (x - w * .5) / p + pos + w * .5; };
+  const boards = STOPS.filter((k) => k.id !== "home").map((k) => offsetOf(k, w)).filter((d) => d !== null);
+  const orbX = w * .74, orbY = h * (L.orb > 1 ? 1.2 : mix(.08, .64, L.orb)), orbR = h * mix(.045, .1, clamp(L.orb));
+  const lit = [L.glow[0], L.glow[1], L.glow[2]];
+  const poleGap = 900, poles = [];
+  for (let p = poleGap * .9 - (pos % poleGap); p < w + 100; p += poleGap)
+    if (!boards.some((d) => p > d - w * .25 - 90 && p < d + w * 1.2 + 90)) poles.push(p);
+  const FAR = 1, MID = 2, CITY = 3, NEAR = 4, GROUND = 5, DECK = 6, POLE = 7, ORB = 8, SEA = 9, EXPRESS = 10, PERSON = 11, HOUSE = 12, RAIL = 13;
+  // Another train passes on the far track now and then.
+  const cars = 5, car = 330, lap = 15, run = (time + 9) % lap, nose = -60 + run * 900, exTop = bank - h * .075, exLow = bank + h * .02;
+  // People stroll up and down the platform.
+  const people = [];
+  for (const d of boards) for (let k = 0; k < 5; k++) {
+    const span = w * (.1 + .05 * k), walk = time * (13 + k * 4) + k * 97, u = Math.abs(((walk / span) % 2) - 1);
+    people.push({ x: d + w * (.42 + .1 * k) + (u - .5) * span, tall: h * (.066 + .008 * (k % 3)), sway: Math.sin(walk * .35) });
+  }
+  const tone = [];
+  tone[FAR] = L.far; tone[MID] = L.mid; tone[CITY] = mixRgb(L.mid, L.near, .35); tone[NEAR] = L.near; tone[GROUND] = L.ground;
+  tone[DECK] = mixRgb(L.ground, [120, 116, 128], .45); tone[POLE] = mixRgb(L.near, [10, 10, 20], .6); tone[ORB] = L.disc; tone[EXPRESS] = mixRgb(L.near, [150, 40, 44], .55); tone[PERSON] = mixRgb(L.near, [16, 16, 30], .7);
+  tone[HOUSE] = mixRgb(L.near, [12, 10, 24], .42); tone[RAIL] = mixRgb(L.near, [10, 10, 20], .55);
+  const bridge = wild > .02;
+
+  // Most of the window is plain sky or plain ground. Find those cells cheaply.
+  const busy = new Uint8Array(C), skyline = new Float32Array(C);
+  for (let x = 0; x < C; x++) {
+    const i = x * 2, px = (x + .5) * cw;
+    skyline[x] = Math.min(cols.far[i], cols.far[i + 1], cols.mid[i], cols.mid[i + 1], cols.city[i], cols.city[i + 1], cols.near[i], cols.near[i + 1]);
+    if (poles.some((p) => Math.abs(px - p) < 62 + cw)) busy[x] = 1;
+  }
+  const layerAt = (i, x, y) => {
+    for (const p of poles) {
+      if (Math.abs(x - p) < 7 && y > h * .1) return POLE;
+      if (Math.abs(x - p) < 62 && Math.abs(y - h * .15) < 5) return POLE;
+    }
+    if (y < deck + 3 && y > deck - h * .09) for (const p of people) {
+      const dx = Math.abs(x - p.x), up = (deck + 3 - y) / p.tall;
+      if (up > 1 || dx > 14) continue;
+      if (up > .78 ? dx < 6 : up > .36 ? dx < 11 - (up - .36) * 6 : Math.abs(dx - 4 - 4 * Math.abs(p.sway)) < 3.4) return PERSON;
+    }
+    if (y > deck) for (const d of boards) if (x > d - w * .25 && x < d + w * 1.2) return DECK;
+    if (y > exTop && y < exLow) {
+      const back = nose - x;
+      if (back > 0 && back < cars * car && back % car > 7 && !(back < 26 && y < exTop + (26 - back) * .8)) return EXPRESS;
+    }
+    if (bridge && y > bank + h * .02) { // A railing while there is water below.
+      const X = (x - w * .5) / 1.5 + pos + w * .5;
+      if (fieldOf(X) === 3 && (wild > .98 || hash2(i >> 1, (y / ch) | 0) < wild)) { const m = ((X % 90) + 90) % 90; if (Math.abs(y - h * .8) < 5 || (y > h * .8 && (m < 5 || Math.abs(m - 45 - (y - h * .8) * .5) < 2.6))) return RAIL; }
+    }
+    if (y > bank + h * .02) return GROUND;
+    if (y > cols.near[i]) return NEAR;
+    if (y > cols.house[i] && y < cols.foot[i]) return HOUSE;
+    if (y > cols.city[i]) return CITY;
+    if (y > line + 2 && L.sea > .02) return SEA;
+    if (y > cols.mid[i]) return MID;
+    if (y > cols.far[i]) return FAR;
+    if ((x - orbX) ** 2 + (y - orbY) ** 2 < orbR * orbR) return ORB;
+    return 0;
+  };
+
+  // The sky only has to be mixed again while the light is changing.
+  if (skyFor !== L || skyKey !== C + "x" + R) {
+    skyFor = L; skyKey = C + "x" + R;
+    if (sky3?.length !== C * R * 3) sky3 = new Float32Array(C * R * 3);
+    for (let y = 0, n = 0; y < R; y++) for (let x = 0; x < C; x++, n += 3) {
+      const px = (x + .5) * cw, py = (y + .5) * ch, up = clamp(py / line), t = up * up * .75 + up * .25;
+      const gx = (px - orbX) / (w * .3), gy = (py - orbY) / (h * .22);
+      const near = Math.exp(-(gx * gx + gy * gy)) * .4 * (L.orb > 1 ? 0 : 1) * mix(.75, .4, L.star);
+      for (let c = 0; c < 3; c++) sky3[n + c] = mix(mix(L.top[c], L.low[c], t), L.disc[c], near);
+    }
+  }
+  const sky = [0, 0, 0], reach = (orbR + ch) ** 2;
+  for (let y = 0, n = 0; y < R; y++) for (let x = 0; x < C; x++, n++) {
+    const px = (x + .5) * cw, py = (y + .5) * ch, o = n * 4;
+    sky[0] = sky3[n * 3]; sky[1] = sky3[n * 3 + 1]; sky[2] = sky3[n * 3 + 2];
+    const up = clamp(py / line);
+    let r = 0, gg = 0, b = 0, main = 0;
+    const open = !busy[x] && (py + ch < skyline[x] && (px - orbX) ** 2 + (py - orbY) ** 2 > reach ? 1 : !bridge && py - ch > bank + h * .02 && (!boards.length || py + ch < deck - h * .09) ? 2 : 0);
+    if (open) {
+      const c = open === 1 ? sky : tone[GROUND];
+      main = open === 1 ? 0 : GROUND; r = c[0] * 6; gg = c[1] * 6; b = c[2] * 6;
+    } else for (let k = 0; k < 6; k++) {
+      const i = x * 2 + (k & 1), id = layerAt(i, (i + .5) * sx, (y * 3 + (k >> 1) + .5) * sy);
+      if (k === 2) main = id;
+      const c = id === 0 ? sky : id === SEA ? mixRgb(L.mid, sky, clamp(1 - (py - line) / (h * .12)) * .5) : tone[id];
+      r += c[0]; gg += c[1]; b += c[2];
+    }
+    r /= 6; gg /= 6; b /= 6;
+    let glyph = " ", f = [r, gg, b], a = 1;
+    const at = (par) => Math.floor((px + pos * par) / cw);
+    if (main === 0) {
+      const star = hash2(x, y * 7), cloud = noise2((px + pos * .015 + time * 9) * .006, py * .035);
+      if (star > 1 - .02 * L.star * (1 - up)) { glyph = star > .994 ? "*" : "."; f = [255, 246, 220]; a = .4 + .6 * Math.abs(Math.sin(time * .6 + star * 900)); }
+      else if (cloud > .58) { glyph = cloud > .74 ? "=" : cloud > .66 ? "~" : "-"; f = lighter(sky, 22 + cloud * 26); }
+    } else if (main === ORB) { glyph = "@O0"[(x * 7 + y * 3) % 3]; f = lighter(L.disc, -40); }
+    else if (main === FAR) {
+      const q = hash2(at(.03), y), i = x * 2, cap = py - cols.far[i] < h * .05 * L.peak;
+      glyph = q > .7 ? "^" : q > .45 ? "/" : q > .25 ? "\\" : " "; f = lighter(L.far, cap ? 46 : 16);
+    } else if (main === MID) { const q = hash2(at(.1), y); glyph = q > .66 ? "n" : q > .4 ? "\"" : q > .2 ? "," : " "; f = lighter(L.mid, 20); }
+    else if (main === CITY) {
+      const wx = at(.2), block = Math.floor((px + pos * .2) / 54), on = hash2(wx + block, y * 3 + block) > .66 + .1 * Math.sin(time * .35 + hash2(wx, y + 7) * 40) && y % 2 === 0 && wx % 2 === 0;
+      if (on) { glyph = "#"; f = hash2(wx, y) > .85 ? [170, 220, 255] : lit; a = L.city; r = mix(r, lit[0], .4 * L.city); gg = mix(gg, lit[1], .4 * L.city); b = mix(b, lit[2], .3 * L.city); }
+      else { glyph = y % 2 ? " " : ":"; f = lighter(tone[CITY], 12); }
+    } else if (main === SEA) {
+      const wave = noise2((px + pos * .08) * .03 + time * .35, y * 1.7 - time * .2), glint = Math.exp(-(((px - orbX) / (40 + (py - line) * .8)) ** 2));
+      glyph = wave > .62 ? "~" : wave > .45 ? "-" : " "; f = lighter(L.mid, 34);
+      if (wave > .46 && glint > .25) { f = lit; glyph = wave > .62 ? "=" : "~"; a = clamp(.5 + glint); }
+    } else if (main === NEAR) { const q = hash2(at(.5), y); glyph = "%&#@"[(q * 4) | 0]; f = lighter(L.near, L.snow > .3 && q > .6 ? 150 * L.snow : 16); }
+    else if (main === GROUND) {
+      const q = hash2(at(1), y);
+      glyph = q > .8 ? "," : q > .62 ? "." : q > .55 ? "\"" : " "; f = lighter(L.ground, L.ground[0] > 180 ? -46 : 30);
+      const X = landAt(px, py), kind = bridge && (wild > .98 || hash2(x, y) < wild) ? fieldOf(X) : 0, p = deep(py);
+      if (kind === 3) { // Water, with the evening in it.
+        const far = clamp((py - bank) / (h - bank)), v = noise2(X * .022 + time * .5, y * 1.7 - time * .3);
+        r = mix(L.low[0], L.top[0], far * .8 + .1) * .8; gg = mix(L.low[1], L.top[1], far * .8 + .1) * .8; b = mix(L.low[2], L.top[2], far * .8 + .1) * .84;
+        glyph = v > .68 ? "=" : v > .56 ? "~" : v > .46 ? "-" : " "; f = lighter([r, gg, b], 26 + (v - .46) * 120);
+      } else if (kind) { // Furrows run away from the line and swing past. Rows of crops stand taller.
+        const m = ((X % 66) + 66) % 66, line = m * p < 11 * p + 3, k = kind === 1 ? 1 : 1.5;
+        r += 5 * k; gg += 5 * k; b += 7 * k;
+        if (line) { glyph = kind === 1 ? ((px - w * .5) / (py - bank * .9) > 1.4 ? "\\" : (px - w * .5) / (py - bank * .9) < -1.4 ? "/" : "|") : "%"; f = lighter(L.ground, kind === 1 ? 34 : 46); r += 9; gg += 8; b += 12; }
+      } else glyph = hash2(Math.floor(X * p / cw / Math.max(1, p * .8)), y) > .8 ? "," : hash2(Math.floor(X / cw), y) > .8 ? "." : " ";
+    } else if (main === HOUSE) {
+      const X = px + pos * HX, n = Math.floor(X / SLOT), u = X - n * SLOT - 60 - 300 * hash2(n, 14), wide = 104 + 50 * hash2(n, 15), up = cols.foot[x * 2] - py, q = u / wide;
+      if (up > h * .035 && up < h * .062 && ((q > .16 && q < .34) || (q > .58 && q < .8)) && hash2(n, q > .5 ? 21 : 22) > .25) { glyph = "#"; f = L.glow; r = mix(r, L.glow[0], .72); gg = mix(gg, L.glow[1], .72); b = mix(b, L.glow[2], .6); }
+      else { glyph = up > h * .075 ? "=" : ":"; f = lighter(tone[HOUSE], up > h * .075 ? 34 : 18); }
+    } else if (main === RAIL) { glyph = Math.abs(py - h * .8) < ch * .6 ? "=" : "|"; f = lighter(tone[RAIL], 40);
+    } else if (main === DECK) { const e = py - deck < ch * 1.2; glyph = e ? "=" : hash2(at(1), y) > .7 ? "." : " "; f = e ? [240, 214, 130] : lighter(tone[DECK], 24); }
+    else if (main === EXPRESS) {
+      const back = (nose - px) % car, pane = py > exTop + ch * .8 && py < exTop + ch * 3 && back % 44 > 14 && back > 24 && back < car - 18;
+      glyph = pane ? "#" : "="; f = pane ? L.glow : lighter(tone[EXPRESS], 26);
+      if (pane) { r = mix(r, L.glow[0], .75); gg = mix(gg, L.glow[1], .75); b = mix(b, L.glow[2], .75); }
+    } else if (main === PERSON) { glyph = "8"; f = lighter(tone[PERSON], 20); }
+    else if (main === POLE) { glyph = "|"; f = lighter(tone[POLE], 24); }
+
+    if (L.snow > .05) { // Snow leans back as the train speeds up.
+      const fall = Math.floor((py - time * 46) / ch), lean = Math.floor((px + time * 18 + pos * .35 + py * .3) / cw);
+      if (hash2(lean, fall) < .022 * L.snow) { glyph = hash2(fall, lean) > .5 ? "*" : "."; f = [255, 255, 255]; a = 1; }
+    }
+    g.glyph[n] = GlyphGrid.INDEX[glyph];
+    g.fg[o] = clamp(f[0], 0, 255); g.fg[o + 1] = clamp(f[1], 0, 255); g.fg[o + 2] = clamp(f[2], 0, 255); g.fg[o + 3] = 255 * clamp(a);
+    g.bg[o] = r; g.bg[o + 1] = gg; g.bg[o + 2] = b; g.bg[o + 3] = 255;
+  }
+
+  // Signs are fixed to the platform, so they travel with it.
+  for (const k of STOPS) {
+    const d = offsetOf(k, w);
+    k.node.hidden = d === null;
+    if (d !== null) k.node.style.transform = d ? `translate3d(${d.toFixed(1)}px,0,0)` : "";
+  }
+  pos = exactPos;
+  const width = track.clientWidth, spot = (k) => (STOPS.indexOf(k) / (STOPS.length - 1)) * (width - 18);
+  marker.style.transform = `translateX(${trip ? mix(spot(trip.from), spot(trip.to), smooth(0, 1, trip.t)) : spot(here)}px)`;
+}
+
+runScene({
+  canvas, step, draw, settle: .1,
+  grid: { family: '"Overpass Mono"', weight: 600, size: 12, cell: [7, 12], fade: 26, hold: 0 },
+  setup(s) {
+    const read = () => STOPS.find((k) => "#" + k.id === location.hash);
+    const visit = (first) => {
+      const k = read() || (first || !location.hash ? STOPS[0] : null);
+      if (!k) return;
+      go(k, first || s.still || s.paused);
+      s.refresh(0.02);
+    };
+    mark(STOPS[0]);
+    visit(true);
+    addEventListener("hashchange", () => visit(false));
+  },
+});
+</script>
+</body>
+</html>

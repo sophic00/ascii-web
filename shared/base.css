@@ -1,0 +1,27 @@
+@font-face { font-family: "Familjen Grotesk"; font-weight: 400 700; src: url(fonts/familjen-grotesk-latin-wght-normal.woff2); }
+@font-face { font-family: "Overpass"; font-weight: 100 900; src: url(fonts/overpass-latin-wght-normal.woff2); }
+@font-face { font-family: "Overpass Mono"; font-weight: 300 700; src: url(fonts/overpass-mono-latin-wght-normal.woff2); }
+@font-face { font-family: "Recursive"; font-weight: 300 1000; src: url(fonts/recursive-latin-full-normal.woff2); }
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { overflow: hidden; -webkit-font-smoothing: antialiased; }
+h1, h2, p, ul, dl, dd, figure { margin: 0; padding: 0; }
+ul { list-style: none; }
+button, input { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 0; cursor: pointer; }
+a { color: inherit; text-underline-offset: 0.22em; text-decoration-thickness: 1px; }
+:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
+[hidden] { display: none !important; }
+#scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+/* Chrome can skip drawing the part of a WebGL canvas that sits behind a solid
+   element, and gets the position upside down: a dark hole appears elsewhere.
+   Elements that are a hair short of opaque are never used for that shortcut. */
+main, nav, .controls { opacity: 0.999; }
+
+@font-face { font-family: "Bricolage Grotesque"; font-weight: 200 800; src: url(fonts/bricolage-grotesque.woff2); }
+@font-face { font-family: "Alegreya"; font-weight: 400 900; src: url(fonts/alegreya.woff2); }
+
+.controls { position: fixed; top: 24px; right: clamp(16px, 3vw, 40px); display: flex; gap: 1.5rem; z-index: 2; }
+.controls button { padding: 6px 0; }
+.controls button:hover { text-decoration: underline; text-underline-offset: 0.22em; }

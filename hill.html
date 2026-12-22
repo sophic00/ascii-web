@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The hill</title>
+<link rel="stylesheet" href="shared/base.css">
+<style>
+  body { background: #0c1a1e; color: #fbf1da; font: 400 19px/1.45 "Alegreya", serif; }
+  main { position: fixed; top: clamp(24px, 7vh, 68px); left: clamp(20px, 6vw, 92px); width: min(25rem, 82vw); }
+  h1 { font-size: clamp(2.1rem, 3.9vw, 3.3rem); font-weight: 700; line-height: 1.04; letter-spacing: -0.015em; transition: opacity 0.7s, color 2s; text-wrap: balance; }
+  #more { margin-top: 0.8rem; transition: opacity 0.7s, color 2s; }
+  .controls { transition: color 2s; }
+  .day h1, .day #more, .day .controls { color: #17261f; }
+  .byline { position: fixed; left: clamp(20px, 6vw, 92px); right: clamp(20px, 6vw, 92px); bottom: clamp(16px, 4vh, 34px); display: flex; flex-wrap: wrap; gap: 0.3rem 1.4rem; }
+  .byline { transition: color 2s; } .pale .byline { color: #17261f; }
+  .byline span { font-weight: 700; }
+  .byline #count { font-weight: 400; margin-left: auto; }
+  #help { font-weight: 700; touch-action: none; user-select: none; }
+  @media (max-width: 640px) { body { font-size: 17px; } main { top: 84px; } .byline #count { margin-left: 0; width: 100%; order: -1; } }
+</style>
+</head>
+<body>
+<canvas id="scene" aria-hidden="true"></canvas>
+<main aria-live="polite"><h1></h1><p id="more"></p></main>
+<div class="controls"><button type="button" id="help">Hold to help him push</button><button type="button" data-pause>Pause</button></div>
+<script src="shared/content.js"></script>
+<script src="shared/glyphs.js"></script>
+<script src="shared/scene.js"></script>
+<script src="shared/lit.js"></script>
+<script src="shared/site.js"></script>
+<script>
+const canvas = document.getElementById("scene"), title = document.querySelector("h1"), more = document.getElementById("more");
+const foot = byline(), count = el("span", { id: "count" });
+foot.append(count);
+document.querySelector("main").append(foot);
+
+/* ---------- words ---------- */
+const SAY = {
+  push0: ["He pushes the stone up the hill.", "It takes everything he has. It always did."],
+  push1: ["This time it rains.", "The stone weighs the same. It only slips more."],
+  push2: ["This time there's snow.", "The hill looks new. It isn't."],
+  push3: ["This time the wind is against him.", "He leans a little further."],
+  top: ["He gets there.", "This part is short."],
+  roll: ["It rolls back down.", "It was always going to."],
+  down: ["So he walks back down to it.", "Albert Camus thought this walk mattered most: he knows what is waiting, and he goes anyway."],
+  ready: ["And he starts again.", "Camus asked us to imagine him happy."],
+};
+const hush = (s) => s.grid.setQuiet(boxesOf(canvas, "main > h1, main > p, .byline > *, .controls > *"), .12, 40);
+let climbs = 0, saying = "";
+try { climbs = +localStorage.getItem("hill.climbs") || 0; } catch {}
+const tally = () => (count.textContent = climbs ? `You have seen him reach the top ${climbs === 1 ? "once" : climbs === 2 ? "twice" : climbs + " times"}.` : "You haven't seen him reach the top yet.");
+tally();
+function say(key) {
+  if (saying === key) return;
+  const first = !saying;
+  saying = key;
+  const put = () => { [title.textContent, more.textContent] = SAY[saying]; title.style.opacity = more.style.opacity = 1; window.scene?.grid && hush(scene); };
+  if (first) return put();
+  title.style.opacity = more.style.opacity = 0;
+  setTimeout(put, 650);
+}
+
+/* ---------- weather, a new kind for every climb ---------- */
+const KINDS = ["clear", "rain", "snow", "wind"], air = { rain: 0, snow: 0, wind: 0, drift: 0 };
+let sort = climbs % 4, blown = [], inkAt = -9;
+function weather(s, dt, speed = .012) {
+  for (const k of ["rain", "snow", "wind"]) air[k] += ((KINDS[sort] === k ? 1 : 0) - air[k]) * speed;
+  air.drift += (11 + 95 * air.wind) * dt; // Clouds. The wind blows down the hill, into his face.
+  const { w, h } = D;
+  if (air.wind > .3 && blown.length < (D.small ? 24 : 60) && Math.random() < .5 * air.wind) blown.push({ x: w + 10, y: Math.random() * h * .95, v: 260 + Math.random() * 300, q: Math.random() * 9 });
+  for (const b of blown) { b.x -= b.v * dt * (.4 + .6 * air.wind); b.y += (Math.sin(s.time * 3 + b.q) * 60 + 26) * dt; const g = ground(b.x) - 6; if (b.y > g && b.q < 6) b.y = g - Math.abs(Math.sin(s.time * 6 + b.q)) * 10; }
+  blown = blown.filter((b) => b.x > -20 && b.y < h);
+}
+/** Rain and snow fall through the grid itself, in front of everything. */
+function falling(g, time) {
+  const { cols, rows, cw, ch, fg, bg, glyph, quiet } = g, IX = GlyphGrid.INDEX, rain = air.rain, snow = air.snow;
+  if (rain < .03 && snow < .03) return;
+  for (let y = 0, i = 0; y < rows; y++) for (let x = 0; x < cols; x++, i++) {
+    const px = (x + .5) * cw, py = (y + .5) * ch;
+    let c = null, a = 1;
+    if (rain > .03) { const lane = Math.floor((px + py * .32) / cw), v = 760 + 260 * hash2(lane, 3); if (hash2(lane, Math.floor((py - time * v) / (ch * 2.2))) < .03 * rain) { c = "/"; a = .5; } }
+    if (!c && snow > .03) for (const [size, v, k] of [[1, 64, .008], [1.7, 34, .012]]) {
+      const lean = Math.floor((px + Math.sin(time * .5 + py * .012 * size) * 24 - time * 13) / cw), drop = Math.floor((py - time * v) / ch);
+      if (hash2(lean, drop * 3 + size * 7) < k * snow) { c = size > 1 ? "." : "*"; a = size > 1 ? .75 : 1; break; }
+    }
+    if (!c) continue;
+    const o = i * 4, b = clamp(a * quiet[i]);
+    glyph[i] = IX[c];
+    for (let k = 0; k < 3; k++) fg[o + k] = mix(bg[o + k], [226, 238, 246][k], b);
+    fg[o + 3] = 255;
+  }
+}
+
+/* ---------- the hill ---------- */
+let D = {}, lit, sky, skyAt = -9, tops = [];
+function layout(s) {
+  const { width: w, height: h, W } = s.grid, small = w < 700;
+  const R = Math.min(h * .112, w * .125), top = w * (small ? .76 : .765), low = h * (small ? .8 : .97), rise = Math.min(h * .53, top * .5);
+  const old = D.w ? (st.x - D.x0) / (D.x1 - D.x0) : null;
+  D = { w, h, small, R, H: R * 1.95, top, low, rise, x0: R * 2.55 + (small ? 0 : 50), x1: top + R * .3 };
+  if (old !== null) { st.x = mix(D.x0, D.x1, old); him.x = st.x - D.R * 1.6; for (const f of him.feet) f.x = him.x; }
+  tops = [0, 1, 2].map(() => new Float32Array(W));
+  for (let i = 0; i < W; i++) {
+    const x = (i + .5) * s.grid.sx, a = 1 - Math.abs(noise2(x * .0042 + 3, 3) * 2 - 1), b = 1 - Math.abs(noise2(x * .017, 8) * 2 - 1);
+    tops[0][i] = ground(x);
+    tops[1][i] = low - h * (.1 + .13 * noise2(x * .0038 + 40, 21) + .015 * b);
+    tops[2][i] = low - h * (.2 + .2 * a * a + .05 * b);
+  }
+  hush(s);
+  lit ||= new Lit(s.grid);
+  skyAt = -9;
+}
+function ground(x) {
+  // A long slope that eases into a small flat top and falls away behind it.
+  const line = D.low - (x / D.top) * D.rise, flat = D.low - D.rise, k = D.R * .22;
+  const past = Math.max(0, x - D.top - D.R * 1.9);
+  return flat + k * Math.log(1 + Math.exp(Math.min(40, (line - flat) / k))) + (past * past) / (D.R * 9) + Math.sin(x * .021) * D.R * .025;
+}
+function slope(x) { const e = D.R * .3; return Math.atan2(ground(x + e) - ground(x - e), 2 * e); } // Negative while climbing to the right.
+
+/* ---------- the stone and the man ---------- */
+const st = { x: 0, v: 0, turn: 0 };
+const him = { x: 0, y: 0, face: 1, lean: .82, tall: .37, push: 1, swing: 0, hold: 0, brow: 0, feet: [{ x: 0, up: 0 }, { x: 0, up: 0 }] };
+let phase = "push", wait = 0, day = 0, dust = [], slip = 0, nextSlip = 6, holding = false, kick = 0;
+
+function stone() { const a = slope(st.x); return { x: st.x + Math.sin(a) * D.R, y: ground(st.x) - Math.cos(a) * D.R, a }; }
+function shoulder() { return [him.x + Math.sin(him.lean) * D.H * .3 * him.face, him.y - Math.cos(him.lean) * D.H * .3]; }
+function roll(dx) { st.x += dx; st.turn += dx / Math.cos(slope(st.x)) / D.R; }
+function enter(p) { phase = p; wait = 0; if (p === "down") sort = climbs % 4; say(p === "push" ? p + sort : p); }
+function puff(x, n, v) { for (let i = 0; i < n; i++) dust.push({ x: x + (Math.random() - .5) * D.R * .6, y: ground(x) - 3, vx: (Math.random() - .7) * v, vy: -Math.random() * v * .7, age: 0, life: .8 + Math.random() * 1.2 }); }
+
+function step(s, dt) {
+  const { H, R } = D, near = s.pointer.active;
+  wait += dt;
+  weather(s, dt);
+  let want = { lean: .06, tall: .47, push: 0, S: .6, lead: .17, stance: .6 }, vx = 0;
+  if (phase === "push") {
+    want = { lean: .74 + .1 * air.wind + .07 * Math.sin(kick * 6.28), tall: .4, push: 1, S: .42, lead: .1, stance: .62 };
+    // Each step is one heave. Now and then the stone wins a little ground back.
+    kick = (him.x / (H * .21)) % 1;
+    const heave = .3 + 1.4 * Math.sin(kick * Math.PI) ** 2;
+    if ((nextSlip -= dt) < 0) { nextSlip = (7 + Math.random() * 7) * (1 - .45 * air.rain); slip = 1; puff(st.x - R * .3, 10, 40); }
+    slip = Math.max(0, slip - dt * .9);
+    const pace = (D.x1 - D.x0) / (holding ? 11 : 34);
+    him.hold += ((holding ? 1 : 0) - him.hold) * .08;
+    st.v += ((slip > .25 && !holding ? -pace * .45 : pace * heave) - st.v) * .12;
+    roll(st.v * dt);
+    if (Math.random() < .05 + .1 * him.hold) puff(st.x - R * .2, 1, 30);
+    if (st.x >= D.x1) { climbs++; try { localStorage.setItem("hill.climbs", climbs); } catch {} tally(); enter("top"); }
+  } else if (phase === "top") {
+    st.v *= .94; roll(st.v * dt);
+    vx = wait < 1.4 ? -H * .12 : 0;
+    if (wait > 5.2) { enter("roll"); st.v = -4; }
+  } else if (phase === "roll") {
+    // Slow to tip, then nothing stops it.
+    st.v += (Math.sin(slope(st.x)) * R * 6.4 - R * .16 - st.v * .1) * dt;
+    if (st.x < D.x0 + R * .5) st.v *= .93;
+    roll(st.v * dt);
+    if (st.v < -80) puff(st.x + R * .2, 1, 70);
+    if (st.x <= D.x0) { st.x = D.x0; st.v = 0; }
+    if (wait > 4.6) enter("down");
+  } else if (phase === "down") {
+    if (st.x > D.x0) { st.v += (Math.sin(slope(st.x)) * R * 6.4 - st.v * .1) * dt; if (st.x < D.x0 + R * .5) st.v *= .93; if (st.v > -8) st.v = -8; roll(st.v * dt); if (st.x < D.x0) { st.x = D.x0; puff(st.x, 12, 60); } }
+    vx = -H * .62;
+    if (him.x < D.x0 - R - H * .42) enter("ready");
+  } else if (phase === "ready" && wait > 2.6) { enter("push"); nextSlip = 6; }
+
+  for (const k of ["lean", "tall", "push"]) him[k] += (want[k] - him[k]) * (phase === "ready" ? .04 : .055);
+  him.brow += ((phase === "top" && wait > 1.6 ? 1 : 0) - him.brow) * .05;
+  const right = phase === "push" || phase === "top" || phase === "ready" ? 1 : phase === "roll" && wait < 1.6 ? 1 : -1;
+  him.face += (right - him.face) * .07;
+  const before = him.x;
+  if (phase === "push") {
+    // Stand wherever the hands can reach the stone.
+    const c = stone();
+    for (let i = 0; i < 3; i++) { him.y = ground(him.x) - him.tall * H; const [ax, ay] = shoulder(); him.x += clamp(Math.hypot(ax - c.x, ay - c.y) - R - H * (.3 + .03 * Math.cos(kick * 6.28)), -2.4, 2.4) * .5; }
+  } else him.x += vx * dt * (phase === "down" ? smooth(0, 1.2, wait) : 1);
+  him.y = ground(him.x) - him.tall * H + Math.sin(him.x / (H * .15)) * H * .008;
+  him.swing += (clamp(Math.abs(him.x - before) / dt / (H * .5)) - him.swing) * .06;
+
+  // Feet stay where they were put down until it is their turn to move.
+  const S = want.S * H, dir = right;
+  him.feet.forEach((f, i) => {
+    let fx, up = 0;
+    if (him.swing < .06 && phase !== "push") fx = him.x + (i ? .075 : -.075) * H;
+    else {
+      const k = (dir * him.x) / S + i * .5, n = Math.floor(k), u = k - n, put = ((n - i * .5) * S + want.lead * H);
+      const go = clamp((u - want.stance) / (1 - want.stance));
+      fx = dir * (put + smooth(0, 1, go) * S); up = Math.sin(go * Math.PI) * H * .06;
+    }
+    f.x += (fx - f.x) * .28; f.up += (up - f.up) * .4;
+  });
+
+  const climb = clamp(((phase === "push" || phase === "top" ? st.x : Math.max(him.x + R, D.x0)) - D.x0) / (D.x1 - D.x0));
+  day += ((phase === "top" ? 1 : climb * .92) - day) * .012;
+  for (const p of dust) { p.age += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= .97; p.vy = p.vy * .97 + 14 * dt; }
+  dust = dust.filter((p) => p.age < p.life);
+}
+
+/* ---------- colour ---------- */
+const HOURS = [ // Night, first light, morning.
+  { top: hex("#0b181c"), mean: hex("#15323a"), low: hex("#24474b"), far: hex("#1d3a3f"), mid: hex("#152c2f"), hill: hex("#131f18"), rim: hex("#5f8a78"), grass: hex("#3d5b43"), sun: hex("#f0a05c") },
+  { top: hex("#1f4652"), mean: hex("#6e6a72"), low: hex("#dd8a55"), far: hex("#5c5a55"), mid: hex("#36463f"), hill: hex("#1f2a19"), rim: hex("#d99a63"), grass: hex("#6b7a45"), sun: hex("#ffc073") },
+  { top: hex("#5f9fae"), mean: hex("#c3d2b4"), low: hex("#f6cf92"), far: hex("#9aa08a"), mid: hex("#66775a"), hill: hex("#36421f"), rim: hex("#ffe3a3"), grass: hex("#9da650"), sun: hex("#fff3c9") },
+];
+const LIME = [hex("#5d574c"), hex("#c9bea4"), hex("#fff6dc")], CLAY = [hex("#3d1a14"), hex("#d07a48"), hex("#ffdcae")];
+function hour() {
+  const t = clamp(day) * 2, i = Math.min(1, t | 0), out = {};
+  for (const k in HOURS[0]) out[k] = mixRgb(HOURS[i][k], HOURS[i + 1][k], t - i);
+  // Rain takes the colour out of the light. Snow puts its own on the ground.
+  const d = clamp(day), grey = mixRgb([34, 46, 54], [158, 172, 172], d), white = mixRgb([92, 112, 140], [228, 236, 238], d);
+  for (const k of ["top", "mean", "low", "sun"]) out[k] = mixRgb(out[k], grey, .62 * air.rain + .3 * air.snow);
+  for (const k of ["far", "mid", "hill"]) out[k] = mixRgb(out[k], grey.map((v) => v * .72), .28 * air.rain);
+  out.hill = mixRgb(out.hill, white, .8 * air.snow); out.mid = mixRgb(out.mid, white, .45 * air.snow); out.far = mixRgb(out.far, white, .55 * air.snow);
+  out.grass = mixRgb(mixRgb(out.grass, white.map((v) => v * .62), .85 * air.snow), [168, 138, 62], .3 * air.wind); out.rim = mixRgb(out.rim, [250, 253, 255], .8 * air.snow);
+  return out;
+}
+
+function draw(s) {
+  const { grid: g, time } = s, { w, h, H, R } = D, L = hour(), n = g.cols * g.rows;
+  const sun = { x: Math.min(D.top + R * 2.5, w - R * .7), y: mix(D.low - D.rise + R * 2.6, D.low - D.rise - R * 1.9, smooth(.3, 1, day)), r: R * 1.15 };
+  if (sky?.length !== n * 3) { sky = new Float32Array(n * 3); skyAt = -9; }
+  if (Math.abs(time - skyAt) > .12) { // The light changes slowly, so mix it eight times a second.
+    skyAt = time;
+    const warm = smooth(.15, .9, day) * .75;
+    for (let y = 0, i = 0; y < g.rows; y++) {
+      const py = (y + .5) * g.ch, t = clamp(py / (D.low - D.rise * .35)) ** 1.35, gy = (py - sun.y) / (h * .3);
+      for (let x = 0; x < g.cols; x++, i += 3) {
+        const gx = ((x + .5) * g.cw - sun.x) / (w * .3), k = Math.exp(-(gx * gx + gy * gy)) * warm;
+        for (let c = 0; c < 3; c++) sky[i + c] = mix(t < .55 ? mix(L.top[c], L.mean[c], t / .55) : mix(L.mean[c], L.low[c], (t - .55) / .45), L.sun[c], k);
+      }
+    }
+  }
+  const starry = (1 - smooth(.1, .62, day)) * (1 - air.rain) * (1 - .7 * air.snow), tint = [0, 0, 0], r2 = sun.r * sun.r;
+  const skyMark = (x, y, px, py) => {
+    const i = (y * g.cols + x) * 3; tint[0] = sky[i]; tint[1] = sky[i + 1]; tint[2] = sky[i + 2];
+    const d = (px - sun.x) ** 2 + (py - sun.y) ** 2;
+    if (d < r2) { pen.set(mixRgb(L.sun, L.low, .35)); return "@O0"[(x * 7 + y * 3) % 3]; }
+    const star = hash2(x, y * 7);
+    if (star > 1 - .012 * starry) { pen.set([238, 244, 226], 0, .35 + .65 * Math.abs(Math.sin(time * .6 + star * 900))); return star > .997 ? "*" : "."; }
+    const cloud = noise2((px + air.drift) * .0052, py * .031) + .16 * air.rain;
+    if (cloud > .59) { pen.set(tint, 16 + cloud * 30); return cloud > .76 ? "=" : cloud > .67 ? "~" : "-"; }
+    return " ";
+  };
+  const layers = [
+    { top: tops[0], tone: L.hill, rim: L.rim, mark(x, y, px, py, d) {
+      const q = hash2(x, (d / g.ch) | 0), sway = (Math.sin(time * (1.3 + 5 * air.wind) + px * .012) * .5 + .5) * (1 - .7 * air.wind);
+      if (air.rain > .2 && d < g.ch * 2.4 && hash2(x, Math.floor(time * 9) + y) < .07 * air.rain) { pen.set([206, 222, 228]); return q > .5 ? "'" : ","; }
+      if (d < g.ch * 1.6) { pen.set(L.grass, 14); return q > .72 + .2 * air.wind ? "|" : q > .4 + .25 * sway + .3 * air.wind ? "/" : q > .2 ? "\\" : "\""; }
+      const seam = noise2(px * .006 + 9, d * .034);
+      if (seam > .66 && d > g.ch * 2.4) { pen.set(L.hill, 26); return seam > .76 ? "=" : "-"; }
+      pen.set(L.grass, 0, .75 - .35 * clamp(d / (h * .4)));
+      return q > .9 ? "\"" : q > .82 ? "," : q > .74 ? "." : " ";
+    } },
+    { top: tops[1], tone: L.mid, mark(x, y) { const q = hash2(x, y); pen.set(L.mid, 20); return q > .66 ? "n" : q > .4 ? "\"" : q > .2 ? "," : " "; } },
+    { top: tops[2], tone: L.far, mark(x, y, px, py, d) { const q = hash2(x, y); pen.set(L.far, d < h * .05 ? 34 : 15); return q > .7 ? "^" : q > .45 ? "/" : q > .25 ? "\\" : " "; } },
+  ];
+  paintLand(g, sky, skyMark, layers);
+  // The sun's own face, behind the hill.
+  for (let y = Math.max(0, ((sun.y - sun.r) / g.ch) | 0); y <= Math.min(g.rows - 1, (sun.y + sun.r) / g.ch); y++) for (let x = ((sun.x - sun.r) / g.cw) | 0; x <= Math.min(g.cols - 1, (sun.x + sun.r) / g.cw); x++) {
+    const px = (x + .5) * g.cw, py = (y + .5) * g.ch, k = clamp((sun.r - Math.hypot(px - sun.x, py - sun.y)) / 7 + .5), o = (y * g.cols + x) * 4;
+    if (k && py + g.ch * .5 < Math.min(tops[0][x * 2], tops[1][x * 2], tops[2][x * 2])) for (let c = 0; c < 3; c++) g.bg[o + c] = mix(g.bg[o + c], L.sun[c], k);
+  }
+
+  const c = stone();
+  shade(g, st.x - R * .15, ground(st.x) + R * .16, R * 1.25, R * .34, .45, tops[0]);
+  shade(g, him.x, ground(him.x) + H * .05, H * .4, H * .1, .6, tops[0]);
+
+  lit.begin();
+  lit.light = [mix(-.16, .3, day), -.3];
+  lit.ball(c.x, c.y, R, 40, 1);
+  man(c);
+  const cs = Math.cos(st.turn), sn = Math.sin(st.turn), dim = mix(.74, 1.04, day);
+  lit.paint((id, u, v, light, out) => {
+    light *= dim;
+    if (id === 1) { // Limestone. The marks turn with the stone.
+      const a = u * cs + v * sn, b = v * cs - u * sn, q = Math.sqrt(Math.max(.05, 1 - u * u - v * v)) * .45 + .62;
+      const rough = noise2(a / q * 5 + 7, b / q * 5 + 4) * .55 + noise2(a / q * 12 + 2, b / q * 12) * .45, crack = Math.abs(noise2(a / q * 2 + 31, b / q * 2 + 13) - .5);
+      skinTone(LIME, crack < .02 ? .1 : mix(.3, .8, smooth(.32, .66, rough)), light, out);
+      if (v < -.25 && air.snow > .02) for (let k = 0; k < 3; k++) out[k] = mix(out[k], [238, 244, 248][k] * dim, smooth(-.35, -.75, v + (rough - .5) * .5) * air.snow); // Snow settles on top.
+      return light + (rough - .5) * .55;
+    }
+    skinTone(CLAY, id === 3 ? .2 : id === 4 ? .02 : .62, light * (id === 3 ? .72 : 1.12), out);
+    return light;
+  });
+  lit.over(mixRgb(L.hill, [10, 12, 12], .45), .62);
+
+  for (const p of dust) {
+    const x = (p.x / g.cw) | 0, y = (p.y / g.ch) | 0, k = 1 - p.age / p.life;
+    if (x >= 0 && y >= 0 && x < g.cols && y < g.rows) { const o = (y * g.cols + x) * 4; g.cell(x, y, k > .6 ? "o" : k > .3 ? ":" : ".", mix(g.bg[o], 240, .3 + .4 * k), mix(g.bg[o + 1], 222, .3 + .4 * k), mix(g.bg[o + 2], 178, .3 + .4 * k), 1); }
+  }
+  for (const b of blown) {
+    const x = (b.x / g.cw) | 0, y = (b.y / g.ch) | 0, flip = Math.sin(time * 7 + b.q * 3), i = y * g.cols + x;
+    if (x < 1 || y < 0 || x >= g.cols || y >= g.rows) continue;
+    const c = [mix(196, 236, flip * .5 + .5), mix(116, 178, flip * .5 + .5), 62].map((v) => v * mix(.75, 1.05, day));
+    g.cell(x, y, flip > .2 ? "%" : flip > -.5 ? "&" : "~", ...c, g.quiet[i]);
+    if (flip > -.2) g.cell(x - 1, y, "-", ...c, g.quiet[i] * .8);
+  }
+  if (Math.abs(time - inkAt) > .4) { inkAt = time; inkFor(g, "h1", "day"); inkFor(g, ".byline", "pale"); }
+  falling(g, time);
+}
+
+/** The man, facing the way `him.face` says. Beads along each limb, lit like the stone. */
+function man(c) {
+  const { H, R } = D, F = him.face, side = F < 0 ? -1 : 1, hip = [him.x, him.y], [sx, sy] = shoulder();
+  const walk = (him.x / (H * .6)) * 6.283;
+  him.feet.forEach((f, i) => {
+    const z = i ? -26 : 14, id = i ? 3 : 2, fy = ground(f.x) - f.up - H * .028, a = slope(f.x);
+    const [kx, ky] = joint(hip[0], hip[1], f.x, fy, H * .252, H * .252, -side);
+    const px = mix(hip[0], kx, 1), py = ky;
+    lit.limb(hip[0], hip[1], px, py, H * .054, H * .036, z, id);
+    lit.limb(px, py, mix(px, f.x, .4), mix(py, fy, .4), H * .036, H * .034, z, id);
+    lit.limb(mix(px, f.x, .4), mix(py, fy, .4), f.x, fy, H * .034, H * .018, z, id);
+    lit.limb(f.x - side * H * .015, fy + H * .012, f.x + side * H * .085, fy + H * .014 + Math.tan(a) * side * H * .085, H * .019, H * .015, z, id);
+  });
+  // Back: hips, a slight curve, then broad shoulders.
+  const mx = mix(hip[0], sx, .5) - Math.cos(him.lean) * F * H * .022, my = mix(hip[1], sy, .5) - Math.sin(him.lean) * H * .022;
+  lit.limb(hip[0], hip[1], mx, my, H * .056, H * .052, 0, 2);
+  lit.limb(mx, my, sx, sy, H * .052, H * .066, 0, 2);
+  const nod = him.lean - him.push * .1 + (phase === "down" ? .22 : -.02), hx = sx + Math.sin(nod) * F * H * .135, hy = sy - Math.cos(nod) * H * .135;
+  lit.limb(sx, sy, hx, hy, H * .03, H * .03, 0, 2);
+  lit.ball(hx, hy, H * .052, 4, 2, .5, 1, 0);
+  lit.ball(hx - F * H * .018, hy - H * .014, H * .05, 8, 4, .5, 1, 0); // Hair.
+  const away = Math.atan2(sy - c.y, sx - c.x);
+  for (const i of [0, 1]) {
+    const z = i ? -24 : 26, id = i ? 3 : 2, t = away + (i ? .3 : -.12);
+    const swing = Math.sin(walk + (i ? Math.PI : 0)) * .55 * him.swing;
+    // Either both hands are on the stone or they hang and swing.
+    let gx = mix(sx + (Math.sin(swing) + (i ? -.12 : .16)) * F * H * .33, c.x + Math.cos(t) * R, him.push), gy = mix(sy + Math.cos(swing) * H * .33, c.y + Math.sin(t) * R, him.push);
+    if (!i) { gx = mix(gx, hx + F * H * .07, him.brow); gy = mix(gy, hy - H * .03, him.brow); } // A hand up against the sun.
+    const [ex, ey] = joint(sx, sy, gx, gy, H * .18, H * .175, side);
+    const d = Math.hypot(gx - sx, gy - sy), far = Math.min(1, (H * .354) / d), qx = sx + (gx - sx) * far, qy = sy + (gy - sy) * far;
+    lit.limb(sx, sy, ex, ey, H * .036, H * .026, z, id);
+    lit.limb(ex, ey, qx, qy, H * .027, H * .017, z, id);
+    lit.ball(qx, qy, H * .023, z, id, .5, 1, 0);
+  }
+}
+
+runScene({
+  canvas, step, draw, settle: 1.5,
+  grid: { family: '"Overpass Mono"', weight: 700, size: 10, cell: [5, 9], set: " .`',-_:;\"~^!|/\\()[]<>+=*?coeszxvOQ0S8%&$@#", fade: 22, hold: .05 },
+  track: () => [[st, ["x", "turn"]], [him, ["x", "y", "face", "lean", "tall", "push", "brow"]], ...him.feet.map((f) => [f, ["x", "up"]]), ...dust.map((p) => [p, ["x", "y"]]), ...blown.map((b) => [b, ["x", "y"]])],
+  setup(s) {
+    layout(s);
+    st.x = mix(D.x0, D.x1, .34); him.x = st.x - D.R * 1.6; day = .3;
+    for (const f of him.feet) f.x = him.x;
+    weather(s, 0, 1);
+    say("push" + sort);
+    const help = document.getElementById("help"), hold = (on) => () => (holding = on);
+    help.addEventListener("pointerdown", hold(true)); addEventListener("pointerup", hold(false)); addEventListener("pointercancel", hold(false));
+    help.addEventListener("keydown", (e) => (e.key === " " || e.key === "Enter") && (holding = true)); help.addEventListener("keyup", hold(false)); help.addEventListener("blur", hold(false));
+    canvas.addEventListener("pointerdown", hold(true));
+  },
+  resize: layout,
+});
+</script>
+</body>
+</html>
