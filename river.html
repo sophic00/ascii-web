@@ -14,6 +14,7 @@
   #next { font-weight: 700; }
   h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } /* The name is on the water. This one is for screen readers. */
   @media (max-width: 640px) { body { font-size: 17px; } }
+  @media (max-height: 499.9px) and (min-aspect-ratio: 6/5) { body { font-size: 17px; } .controls { top: 8px; } .byline { bottom: 10px; } } /* A phone on its side. Same rule as `low` in layout(). */
 </style>
 </head>
 <body>
@@ -51,12 +52,13 @@ function season() {
 /* ---------- the place ---------- */
 let D = {}, named = new Uint8Array(0), inkAt = -9, lit, tops = [], gtop, land, spit, mask, disp, foam, sky, skyFor = null, tree = [], buds = [], reeds = [];
 /** `at` counts bends in the river: 0 is the first, 1 the next. In between, the view floats down with the boat. */
-const view = { at: 0, t: 0, on: false, from: 0, turn: 0 }, FAR = .07, MID = .22, BANK = .55, NEAR = .9, TRIP = 17;
+const view = { at: 0, t: 0, on: false, from: 0, turn: 0 }, FAR = .07, MID = .22, BANK = .55, NEAR = .9, TRIP = 17, LOW = 500;
 const slide = (k, stop) => k * (stop - view.at) * D.P;
 function layout(s) {
-  const { width: w, height: h, W, H, cols, rows, ch, sx, sy } = s.grid, small = w < 700, r = seeded(5);
-  const line = Math.round((h * (small ? .5 : .555)) / ch) * ch, ys = h * (small ? .665 : .765), shore = w * (small ? .33 : .265), old = D.shore;
-  D = { w, h, small, line, lr: Math.round(line / ch), ys, shore, H: Math.min(h * .285, w * .42), front: h * (small ? .885 : .925), P: w * (small ? 4 : 3), gust: 0, placed: null };
+  const { width: w, height: h, W, H, cols, rows, ch, sx, sy } = s.grid, low = h < LOW && w > h * 1.2, small = w < 700 && !low, r = seeded(5);
+  // On a phone on its side the grass is taller, to hold the links. The river moves up and the sky gives the room.
+  const line = Math.round((h * (low ? .43 : small ? .5 : .555)) / ch) * ch, ys = h * (low ? .665 : small ? .665 : .765), shore = w * (small ? .33 : .265), old = D.shore;
+  D = { w, h, small, low, line, lr: Math.round(line / ch), ys, shore, H: Math.min(h * .285, w * .42), front: low ? h - 46 : h * (small ? .885 : .925), P: w * (small ? 4 : 3), gust: 0, placed: null };
   D.reed = (4 * (w + 80)) / D.P; // The grass at your feet passes fastest, and is back in place at every bend.
   tops = [0, 1, 2].map(() => new Float32Array(W)); gtop = new Float32Array(W); land = new Uint8Array(W * H);
   // The gravel, worked out once and then moved along. It holds one page to the left of the bend and half a page to the right.
@@ -72,7 +74,7 @@ function layout(s) {
   k.scale(1 / sx, 1 / sy); k.font = '800 100px "Alegreya"';
   const size = (w * (small ? .88 : .52) / k.measureText(ME.name).width) * 100;
   k.font = `800 ${size}px "Alegreya"`; k.textAlign = "center"; k.textBaseline = "alphabetic";
-  D.name = { x: w * (small ? .5 : .7), y: h * (small ? .835 : .872), size };
+  D.name = { x: w * (small ? .5 : .7), y: low ? D.front - h * .055 : h * (small ? .835 : .872), size };
   D.clear = D.name.y - size * .68; // Above this line a boat no longer covers the name.
   k.fillText(ME.name, D.name.x, D.name.y);
   const a = k.getImageData(0, 0, W, H).data;
@@ -81,7 +83,7 @@ function layout(s) {
   disp = new Float32Array(cols * rows); foam = new Float32Array(cols * rows);
   // One big tree on the far side. Its branches are grown once and then only sway.
   tree = []; buds = [];
-  const tall = Math.min(h * .44, w * .62), root = [w * (small ? .76 : .845), line + 3];
+  const tall = Math.min(h * (low ? .345 : .44), w * .62), root = [w * (small ? .76 : .845), line + 3];
   const grow = (x, y, dir, len, rad, depth) => {
     const nx = x + Math.cos(dir) * len, ny = y + Math.sin(dir) * len;
     tree.push([x, y, nx, ny, rad, rad * .68]);
@@ -243,7 +245,7 @@ function step(s, dt) {
 }
 /** One light for every time someone stepped in, and never fewer than a handful, so the first winter isn't empty. They catch up with the view as it gets dark. */
 function lights() {
-  const { w, h, line } = D, n = clamp(steps, D.small ? 8 : 10, D.small ? 14 : 26) - 1; // The newest boat is already on its way.
+  const { w, h, line } = D, n = clamp(steps, D.small || D.low ? 8 : 10, D.small || D.low ? 14 : 26) - 1; // The newest boat is already on its way.
   for (let i = 0; i < n; i++) {
     const y = line + (h - line) * (.035 + .25 * Math.random()), k = 1.25, x = w * (.04 + .9 * ((i + Math.random()) / n));
     boats.push({ x: x - flow(y) * k * TRIP, y, to: y, vx: flow(y) * k, q: Math.random() * 9, a: 0, k, wait: 3 + Math.random() * 9 });
@@ -272,7 +274,7 @@ function draw(s) {
   place(g);
   g.opts.fade = view.on ? 20 + 26 * Math.sin(Math.PI * view.t) : 20; // Less trailing while everything moves.
   const cam = view.at * D.P, on = (k) => Math.round((cam * k) / cw), farX = on(FAR), midX = on(MID), bankX = on(BANK), ox = slide(NEAR, here);
-  const orb = { x: w * (D.small ? .88 : L.sunX), y: h * (D.small ? Math.max(.13, L.sunY) : L.sunY), r: h * mix(.052, .04, L.snow) };
+  const orb = { x: w * (D.small ? .88 : L.sunX), y: h * (D.small ? Math.max(.13, L.sunY) : D.low ? L.sunY * .78 : L.sunY), r: h * mix(.052, .04, L.snow) };
   if (sky?.length !== n * 3) { sky = new Float32Array(n * 3); skyFor = null; }
   if (skyFor === null || Math.abs(skyFor - turn) > .004) {
     skyFor = turn;
@@ -620,7 +622,7 @@ function leap(g) {
 /** A paper boat. After dark there is a light in it. */
 function paper(g, time, b) {
   if (b.a < .03 || b.x < -50) return;
-  const { small } = D, S = (small ? 23 : 39) * (.55 + depth(b.y)), y = b.y + Math.sin(time * 1.7 + b.q) * 1.6, tilt = Math.sin(time * 1.2 + b.q * 3) * .07, lamp = dark() * b.a, flick = .88 + .12 * Math.sin(time * 9 + b.q * 7) * Math.sin(time * 5.3 + b.q);
+  const { small, low } = D, S = (small ? 23 : low ? 27 : 39) * (.55 + depth(b.y)), y = b.y + Math.sin(time * 1.7 + b.q) * 1.6, tilt = Math.sin(time * 1.2 + b.q * 3) * .07, lamp = dark() * b.a, flick = .88 + .12 * Math.sin(time * 9 + b.q * 7) * Math.sin(time * 5.3 + b.q);
   if (lamp > .05) { glow(g, b.x, y + S * .15, S * 3.4, S * 1.25, LAMP, lamp * .36 * flick); glow(g, b.x, y - S * .3, S * 1.5, S * 1.3, LAMP, lamp * .4 * flick); }
   lit.begin();
   each(b.x - S * 1.1, y - S, b.x + S * 1.1, y + S * .95, (i, j, px, py) => {
@@ -640,7 +642,7 @@ function paper(g, time, b) {
 
 runScene({
   canvas, step(s, dt) { D.gust = Math.max(0, (D.gust || 0) - dt * .8); step(s, dt); }, draw, settle: 2, fonts: ['800 100px "Alegreya"'],
-  grid: { family: '"Overpass Mono"', weight: 700, size: 10, cell: [5, 9], set: " .`',-_:;\"~^!|/\\()[]<>+=*?coeszxvnOQ0S8%&$@#", fade: 20, hold: .04 },
+  grid: { family: '"Overpass Mono"', weight: 700, size: 10, cell: [5, 9], low: LOW, set: " .`',-_:;\"~^!|/\\()[]<>+=*?coeszxvnOQ0S8%&$@#", fade: 20, hold: .04 },
   track: () => [[view, ["at"]], [fish, ["x", "y"]], ...[me, mate].flatMap((p) => [[p, ["x", "y", "face", "bow", "reach", "swing", "out"]], ...p.feet.map((f) => [f, ["x", "up"]])]), ...boats.map((b) => [b, ["x", "y"]]), ...rings.map((r) => [r, ["x", "r", "a"]]), ...bits.map((b) => [b, ["x", "y"]])],
   setup(s) {
     layout(s);

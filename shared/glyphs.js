@@ -95,7 +95,8 @@
       canvas.width = Math.max(1, Math.round(rect.width * dpr));
       canvas.height = Math.max(1, Math.round(rect.height * dpr));
       // Characters grow a little on big screens, so the work per frame stays the same.
-      const small = rect.width < 640 ? 0.8 : Math.min(2, Math.max(1, Math.sqrt((rect.width * rect.height) / 1.3e6))) * (opts.grow || 1);
+      // `low` is the height under which a wide screen, like a phone on its side, gets small characters too.
+      const small = rect.width < 640 || (rect.height < (opts.low || 0) && rect.width > rect.height * 1.2) ? 0.8 : Math.min(2, Math.max(1, Math.sqrt((rect.width * rect.height) / 1.3e6))) * (opts.grow || 1);
       const pw = Math.round(opts.cell[0] * small * dpr);
       const ph = Math.round(opts.cell[1] * small * dpr);
       this.cw = pw / dpr;
