@@ -100,10 +100,12 @@
     };
     // Even pacing matters more than raw speed. If a frame takes too long for this
     // screen, draw every second one; if that is still too much, use bigger cells.
-    const pace = { every: 1, count: 0, work: 0, gap: 99, seen: 0, last: 0, strain: 0 };
+    const pace = { every: 1, beat: 0, work: 0, gap: 99, seen: 0, last: 0, strain: 0 };
     const keepUp = (work) => {
       pace.work += (work - pace.work) * 0.06;
       if (++pace.seen < 50) return;
+      if (pace.gap < 50) pace.beat = pace.gap; // How often this screen refreshes.
+      if (pace.every === 2 && pace.beat > 12) pace.every = 1; // Moved to a slower screen.
       const room = pace.gap * pace.every;
       if (pace.every === 1 && pace.gap < 10 && pace.work > room * 0.62) pace.every = 2;
       pace.strain = pace.work > room * 0.8 ? pace.strain + 1 : 0;
@@ -120,7 +122,8 @@
     const frame = (now) => {
       if (now - pace.last > 3) pace.gap = Math.min(pace.gap, now - pace.last);
       pace.last = now;
-      if (++pace.count % pace.every) return void (raf = requestAnimationFrame(frame));
+      // Go by time, not by counting refreshes: if the browser skipped one, draw now and don't wait for another.
+      if (now - last < pace.beat * (pace.every - 0.5)) return void (raf = requestAnimationFrame(frame));
       const started = performance.now();
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;

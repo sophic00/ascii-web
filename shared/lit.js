@@ -19,8 +19,8 @@ window.Lit = class {
       for (const k of ["depth", "lum", "u", "v"]) this[k] = new Float32Array(n);
       this.id = new Uint8Array(n);
       this.rgb = new Float32Array(n * 3);
-    }
-    this.depth.fill(-1e6);
+      this.depth.fill(-1e6);
+    } else for (let j = this.y0; j <= this.y1; j++) this.depth.fill(-1e6, j * this.grid.W + this.x0, j * this.grid.W + this.x1 + 1); // Only what the last bodies touched.
     this.x0 = this.y0 = 1e6;
     this.x1 = this.y1 = -1;
   }
@@ -56,6 +56,16 @@ window.Lit = class {
     if (i < 0 || j < 0 || i >= W || j >= H || z <= this.depth[q]) return;
     this.depth[q] = z; this.id[q] = id; this.u[q] = u; this.v[q] = v; this.lum[q] = light;
     this.x0 = Math.min(this.x0, i); this.x1 = Math.max(this.x1, i); this.y0 = Math.min(this.y0, j); this.y1 = Math.max(this.y1, j);
+  }
+  /** A small ragged square of samples, for a leaf or a blossom far away. */
+  dab(i, j, n, z, id, u, light) {
+    const { W, H } = this.grid, { depth } = this;
+    if (i < 0 || j < 0 || i + n > W || j + n > H) return;
+    if (i < this.x0) this.x0 = i; if (i + n - 1 > this.x1) this.x1 = i + n - 1; if (j < this.y0) this.y0 = j; if (j + n - 1 > this.y1) this.y1 = j + n - 1;
+    for (let q = 0; q < n; q++) for (let p = 0, o = (j + q) * W + i; p < n; p++, o++) {
+      if ((n > 2 && (p + q) % 4 === 0) || z <= depth[o]) continue;
+      depth[o] = z; this.id[o] = id; this.u[o] = u; this.v[o] = 0; this.lum[o] = light;
+    }
   }
   /** A tapering limb from one point to another. */
   limb(ax, ay, bx, by, r0, r1, z, id, s0 = 0, s1 = 1) {
