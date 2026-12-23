@@ -6,6 +6,10 @@
  * Movement is worked out 60 times a second and blended in between, so it is
  * even on any screen. `track` lists what to blend: arrays, or [object, keys].
  * List each object once, with all its keys: values are remembered per object.
+ * When something jumps to a new place, call `scene.cut(object)` in that step,
+ * or it is drawn halfway there for a moment.
+ *
+ * `fonts` lists the other fonts that `setup` or `resize` draws with.
  */
 (() => {
   const STEP = 1 / 60;
@@ -40,8 +44,8 @@
     );
   };
 
-  window.runScene = async ({ canvas, grid: opts, settle = 4, setup, resize, step, draw, click, track }) => {
-    await document.fonts.load(`${opts.weight || 500} 16px ${opts.family}`).catch(() => {});
+  window.runScene = async ({ canvas, grid: opts, settle = 4, fonts = [], setup, resize, step, draw, click, track }) => {
+    await Promise.all([`${opts.weight || 500} 16px ${opts.family}`, ...fonts].map((f) => document.fonts.load(f).catch(() => {})));
     let grid;
     try {
       grid = new GlyphGrid(canvas, opts);
@@ -54,7 +58,8 @@
     const pointer = { x: -9999, y: -9999, active: false, speed: 0, moved: 0 };
     const scene = { grid, pointer, time: 0, paused: false, alpha: 1, get still() { return !window.ME?.alwaysMove && calm.matches; } };
     let raf = 0, last = 0, acc = 0;
-    const before = new Map(), after = new Map();
+    const before = new Map(), after = new Map(), jumped = new Set();
+    scene.cut = (...objects) => objects.forEach((o) => jumped.add(o));
 
     const each = (fn) => {
       for (const t of track?.(scene) || []) Array.isArray(t) && Array.isArray(t[1]) ? fn(t[0], t[1]) : fn(t, null);
@@ -70,6 +75,8 @@
       copy(before);
       scene.time += STEP;
       step(scene, STEP);
+      for (const o of jumped) before.delete(o); // Nothing to blend from.
+      jumped.clear();
     };
     const paint = (alpha = 1, dt) => {
       const time = scene.time;

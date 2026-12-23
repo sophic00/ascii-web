@@ -7,11 +7,11 @@
 <link rel="stylesheet" href="shared/base.css">
 <style>
   body { background: #17303a; color: #fdf4e2; font: 500 19px/1.45 "Alegreya", serif; }
-  .controls { transition: color 2.5s; }
+  .controls { transition: color .4s; }
   .day .controls { color: #112b30; }
   .byline { position: fixed; left: clamp(20px, 6vw, 92px); right: clamp(20px, 6vw, 92px); bottom: clamp(14px, 2.6vh, 26px); display: flex; flex-wrap: wrap; gap: 0.3rem 1.4rem; }
   .byline span { font-weight: 700; }
-  #in { font-weight: 700; }
+  #next { font-weight: 700; }
   h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } /* The name is on the water. This one is for screen readers. */
   @media (max-width: 640px) { body { font-size: 17px; } }
 </style>
@@ -19,7 +19,7 @@
 <body>
 <canvas id="scene" aria-hidden="true"></canvas>
 <main><h1></h1></main>
-<div class="controls"><button type="button" id="in">Step in</button><button type="button" data-pause>Pause</button></div>
+<div class="controls"><button type="button" id="next">Next season</button><button type="button" data-pause>Pause</button></div>
 <script src="shared/content.js"></script>
 <script src="shared/glyphs.js"></script>
 <script src="shared/scene.js"></script>
@@ -30,7 +30,7 @@ const canvas = document.getElementById("scene");
 document.querySelector("h1").textContent = ME.name;
 document.querySelector("main").append(byline());
 const hush = (s) => s.grid.setQuiet(boxesOf(canvas, ".byline > *, .controls > *"), .1, 40);
-let steps = 0; // Every visit sends one paper boat. In winter they all come back.
+let steps = 0; // Every time someone steps in, one paper boat leaves. In winter they come back.
 try { steps = +localStorage.getItem("river.steps") || 0; } catch {}
 
 /* ---------- four seasons, which are also four hours of one day ---------- */
@@ -70,9 +70,10 @@ function layout(s) {
   const c = document.createElement("canvas"); c.width = W; c.height = H;
   const k = c.getContext("2d", { willReadFrequently: true });
   k.scale(1 / sx, 1 / sy); k.font = '800 100px "Alegreya"';
-  const size = (w * (small ? .88 : .535) / k.measureText(ME.name).width) * 100;
+  const size = (w * (small ? .88 : .52) / k.measureText(ME.name).width) * 100;
   k.font = `800 ${size}px "Alegreya"`; k.textAlign = "center"; k.textBaseline = "alphabetic";
-  D.name = { x: w * (small ? .5 : .69), y: h * (small ? .835 : .872), size };
+  D.name = { x: w * (small ? .5 : .7), y: h * (small ? .835 : .872), size };
+  D.clear = D.name.y - size * .68; // Above this line a boat no longer covers the name.
   k.fillText(ME.name, D.name.x, D.name.y);
   const a = k.getImageData(0, 0, W, H).data;
   mask = new Uint8Array(W * H);
@@ -137,7 +138,7 @@ const COMPANY = [ // Who comes along: nobody, someone, a child, nobody.
 ];
 const someone = () => ({ x: 0, y: 0, face: 1, bow: 0, reach: 0, swing: 0, out: 0, feet: [{ x: 0, up: 0 }, { x: 0, up: 0 }] });
 const me = someone(), mate = someone();
-let phase = "come", wait = 0, hurry = false, here = 0, rings = [], bits = [], boats = [], lead = null, sent = false, lastDip = 0, dragged = null;
+let phase = "come", wait = 0, hurry = false, through = false, here = 0, rings = [], bits = [], boats = [], lead = null, sent = false, lastDip = 0, dragged = null;
 const fish = { x: 0, y: -99, vx: 0, vy: 0, from: 0, next: 4 };
 const height = () => D.H * AGES[age].tall, goal = () => D.shore + (AGES[age].deep * height()) / .3;
 
@@ -162,12 +163,12 @@ function walk(p, A, vx, dt, ox) {
 }
 function step(s, dt) {
   const { time, pointer } = s, { w, h, ys, shore, line } = D, A = AGES[age], H = height(), fast = hurry ? 2.4 : 1;
-  wait += dt;
+  wait += dt * fast;
   let vx = 0;
   if (phase === "come") {
     const left = goal() - me.x;
     vx = A.pace * H * (me.x > shore ? .62 : 1) * smooth(-6, H * .3, left) * fast;
-    if (left < 3) { enter("stand"); hurry = sent = false; steps++; try { localStorage.setItem("river.steps", steps); } catch {} }
+    if (left < 3) { enter("stand"); hurry = through; through = sent = false; steps++; try { localStorage.setItem("river.steps", steps); } catch {} }
   } else if (phase === "stand") {
     if (!sent && wait > 2.1) { sent = true; boats.push((lead = { x: me.x + H * .42, y: ys + 7, to: line + (h - line) * .2, vx: 6, q: Math.random() * 9, a: 0, k: 1 })); ring(lead.x, lead.y, 120, 1); }
     if (sent && (wait > A.stay || hurry)) enter("leave");
@@ -210,17 +211,18 @@ function step(s, dt) {
   // Boats ride the current. The view keeps the newest one near the middle.
   for (const b of boats) {
     if (b.wait !== undefined) b.k += ((view.on && view.t < .9 ? 1.25 : age === 3 && phase !== "leave" ? .2 : .9) - b.k) * .02; // In winter they linger.
-    const go = b === lead && view.on ? clamp((w * .57 - b.x) * .7, -50, 240) : flow(b.y) * b.k;
-    b.vx += (go - b.vx) * .03; b.x += b.vx * dt; b.y += (b.to - b.y) * .16 * dt; b.a += ((b.wait > 0 ? 0 : 1) - b.a) * (b.wait === undefined ? .2 : .012);
+    const near = b === lead && b.y > D.clear; // A push sends it out past the name first, and then the current takes it.
+    const go = b === lead && view.on ? clamp((w * .57 - b.x) * .7, -50, 240) : flow(b.y) * b.k * (near ? .1 : 1);
+    b.vx += (go - b.vx) * .03; b.x += b.vx * dt; b.y += (b.to - b.y) * (near ? .75 : .16) * dt; b.a += ((b.wait > 0 ? 0 : 1) - b.a) * (b.wait === undefined ? .2 : .012);
     if (b.wait > 0) b.wait -= dt;
   }
   boats = boats.filter((b) => b.x < w + 60);
   // In summer the fish jump.
   if (fish.y > -90) {
     fish.x += fish.vx * dt; fish.y += fish.vy * dt; fish.vy += 330 * dt;
-    if (fish.y > fish.from && fish.vy > 0) { ring(fish.x, fish.from, 170, 1.1); ring(fish.x, fish.from, 90, .8); fish.y = -99; }
+    if (fish.y > fish.from && fish.vy > 0) { ring(fish.x, fish.from, 170, 1.1); ring(fish.x, fish.from, 90, .8); fish.y = -99; s.cut(fish); }
   } else if (turn % 4 > .7 && turn % 4 < 1.4 && (fish.next -= dt) < 0) {
-    fish.next = 4 + Math.random() * 5; fish.x = w * (D.small ? .4 + .35 * Math.random() : .42 + .3 * Math.random()); fish.from = fish.y = line + (h - line) * (.12 + .16 * Math.random()); fish.vx = 70 + 40 * Math.random(); fish.vy = -150 - 40 * Math.random(); ring(fish.x, fish.y, 120, 1);
+    fish.next = 4 + Math.random() * 5; fish.x = w * (D.small ? .4 + .35 * Math.random() : .42 + .3 * Math.random()); fish.from = fish.y = line + (h - line) * (.12 + .16 * Math.random()); fish.vx = 70 + 40 * Math.random(); fish.vy = -150 - 40 * Math.random(); ring(fish.x, fish.y, 120, 1); s.cut(fish);
   }
 
   // Petals, then leaves, then snow. What lands on the water leaves with it.
@@ -239,9 +241,9 @@ function step(s, dt) {
   }
   bits = bits.filter((b) => b.x < w + 20 && b.y < h && !(b.kind === 3 && b.wet > .25) && b.x > -60);
 }
-/** One light for every time someone stepped in. They catch up with the view as it gets dark. */
+/** One light for every time someone stepped in, and never fewer than a handful, so the first winter isn't empty. They catch up with the view as it gets dark. */
 function lights() {
-  const { w, h, line } = D, n = Math.min(steps, D.small ? 14 : 26) - 1;
+  const { w, h, line } = D, n = clamp(steps, D.small ? 8 : 10, D.small ? 14 : 26) - 1; // The newest boat is already on its way.
   for (let i = 0; i < n; i++) {
     const y = line + (h - line) * (.035 + .25 * Math.random()), k = 1.25, x = w * (.04 + .9 * ((i + Math.random()) / n));
     boats.push({ x: x - flow(y) * k * TRIP, y, to: y, vx: flow(y) * k, q: Math.random() * 9, a: 0, k, wait: 3 + Math.random() * 9 });
@@ -252,6 +254,15 @@ function depth(y) { return clamp((y - D.line) / (D.h - D.line)); }
 function flow(y) { return 24 + 96 * depth(y); }
 
 /* ---------- drawing ---------- */
+/** At dusk and dawn the sky is too dark for dark words and too bright for pale ones. This helps it along, only there and only then. */
+let behind = 1, veiled = 1, veilAt = 0;
+function veil(g, time) {
+  const day = document.body.classList.contains("day"), want = (to) => (to / Math.max(.01, behind)) ** (1 / 2.2);
+  veiled += ((day ? Math.max(1, want(.34)) : Math.min(1, want(.13))) - veiled) * (1 - Math.exp(-Math.abs(time - veilAt) * 9)); veilAt = time;
+  if (Math.abs(veiled - 1) < .01) return;
+  const b = document.querySelector(".controls").getBoundingClientRect();
+  shade(g, b.left + b.width / 2, b.top + b.height / 2, b.width * 1.1, b.height * 1.9, veiled);
+}
 const COAT = [hex("#5a1512"), hex("#d3402b"), hex("#ffb48c")], SKIN = [hex("#5c2f20"), hex("#c98a62"), hex("#ffe0bd")], CLOTH = [hex("#14171f"), hex("#3c4254"), hex("#8b94a8")], WOOD = [hex("#1c1413"), hex("#54403a"), hex("#a58c79")];
 const up = (c, k) => [c[0] + k, c[1] + k, c[2] + k];
 
@@ -311,7 +322,8 @@ function draw(s) {
     lit.over(mixRgb(L.water, [10, 12, 16], .4), .66);
   }
   for (const b of boats) if (b.y >= ys) paper(g, time, b);
-  if (Math.abs(time - inkAt) > .4) { inkAt = time; inkFor(g, ".controls", "day"); }
+  if (Math.abs(time - inkAt) > .4) { inkAt = time; behind = inkFor(g, ".controls", "day"); }
+  veil(g, time);
   floating(g, time);
   grass(g, time);
 
@@ -627,13 +639,20 @@ function paper(g, time, b) {
 }
 
 runScene({
-  canvas, step(s, dt) { D.gust = Math.max(0, (D.gust || 0) - dt * .8); step(s, dt); }, draw, settle: 2,
+  canvas, step(s, dt) { D.gust = Math.max(0, (D.gust || 0) - dt * .8); step(s, dt); }, draw, settle: 2, fonts: ['800 100px "Alegreya"'],
   grid: { family: '"Overpass Mono"', weight: 700, size: 10, cell: [5, 9], set: " .`',-_:;\"~^!|/\\()[]<>+=*?coeszxvnOQ0S8%&$@#", fade: 20, hold: .04 },
   track: () => [[view, ["at"]], [fish, ["x", "y"]], ...[me, mate].flatMap((p) => [[p, ["x", "y", "face", "bow", "reach", "swing", "out"]], ...p.feet.map((f) => [f, ["x", "up"]])]), ...boats.map((b) => [b, ["x", "y"]]), ...rings.map((r) => [r, ["x", "r", "a"]]), ...bits.map((b) => [b, ["x", "y"]])],
   setup(s) {
     layout(s);
     set(me, D.shore - height() * 1.5);
-    document.getElementById("in").addEventListener("click", () => { hurry = true; s.refresh(18); });
+    document.getElementById("next").addEventListener("click", () => {
+      if (phase === "come" && !view.on) through = true; // Still walking in: don't stop at this season.
+      hurry = true;
+      if (!s.still && !s.paused) return;
+      // Nothing is moving, so go straight to the next picture: in the water, with the boat sent.
+      const from = here;
+      for (let t = 0; t < 60 && (here === from || phase !== "stand" || wait < 4.5); t++) s.advance(.5);
+    });
   },
   resize: layout,
   click(s, x, y) {
